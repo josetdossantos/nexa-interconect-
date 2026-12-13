@@ -30,6 +30,9 @@ NEXA INTERCONECT é a iniciativa de construir um ecossistema modular que conecta
 - `infrastructure/`: ambientes e operação.
 - `tests/`: estratégia de qualidade.
 
+## Primeiro componente executável
+O repositório já contém um policy engine de referência com negação por padrão em `src/policy-engine.mjs`, nove testes automatizados e CI em `.github/workflows/core-ci.yml`. Ele demonstra regras de grants exatos, expiração e aprovações independentes. Não é ainda um serviço de identidade/autorização de produção; consulte [docs/POLICY_ENGINE.md](docs/POLICY_ENGINE.md).
+
 ## Estado e próximos passos
 Consulte [STATUS.md](STATUS.md) para distinguir o que existe do que está planejado e [docs/ROADMAP.md](docs/ROADMAP.md) para as etapas de construção.
 
