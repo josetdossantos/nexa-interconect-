@@ -1,0 +1,14 @@
+{
+  "name": "nexa-interconect-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "NEXA INTERCONECT policy core — deny-by-default reference implementation",
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check src/policy-engine.mjs && node --check tests/policy-engine.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
