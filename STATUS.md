@@ -3,7 +3,7 @@
 **Última atualização:** 2026-12-12  
 **Repositório:** `josetdossantos/nexa-interconect-`  
 **Branch:** `main`  
-**Último commit verificado:** `c4a48c9ba59f7d4e64530d7188deaee093960f7a`
+**Última atualização desta auditoria:** 2026-12-12
 
 ## Estado confirmado neste ciclo
 - Repositório público localizado e acessível pela integração GitHub autorizada.
@@ -11,6 +11,7 @@
 - 19 arquivos documentais/de orientação foram criados em commits remotos e a árvore recursiva da branch `main` foi consultada para confirmar a presença da estrutura.
 - Foram criadas visão, arquitetura lógica, roadmap, governança, decisões, segurança, contribuição, estratégia de testes e diretórios iniciais de módulos.
 - Pesquisa de segurança MCP/Agentes e observabilidade registrada em `docs/RESEARCH_BASELINE.md`.
+- Primeiro módulo executável criado: policy engine em `src/policy-engine.mjs`, com testes nativos em `tests/policy-engine.test.mjs` e workflow `core-ci.yml`. Os testes foram escritos, mas a execução CI deste novo repositório ainda não apareceu na consulta; portanto, o resultado permanece pendente de verificação.
 - Nenhum outro repositório foi alterado neste ciclo.
 
 ## Inventário preliminar dos repositórios visíveis
@@ -24,6 +25,12 @@
 
 Este inventário é parcial: a lista de repositórios acessíveis pela conexão não prova que todos os projetos, documentos, branches ou contas estejam incluídos.
 
+## Verificações adicionais de CI em 2026-12-12
+- Nextory: PR draft #35 (`fix/nexora-build-orchestrator-node-worker`) teve CI concluída com sucesso (syntax check e automated tests). O PR permanece aberto, em draft, não mesclado; `main` não foi alterada por esse PR.
+- Ninja Shobu: CI Godot da branch `recovery/vertical-slice-rebuild-0.7`, commit `352ea1ed5899833df4be86c2e9ae4f1eeade53b8`, concluiu com sucesso em 9/9 jobs.
+- Ninja Shobu: workflow Android APK na branch `recovery/enemy-world-integration-0.6`, mesmo commit, concluiu com sucesso e gerou artefato QA ARM64 debug de 55.763.413 bytes, SHA-256 `3279d1fdd106ddf80c87098c17337ce120f06a1d27b37bae1e0c93100578eb78`, com expiração informada para 2026-12-26.
+- Ninja Shobu: `main` permanece 45 commits atrás da branch `recovery/enemy-world-integration-0.6`; nenhuma mesclagem foi feita. A validação verde é da branch de recuperação, não da `main`.
+
 ## Maturidade da NEXA INTERCONECT
 | Componente | Situação |
 |---|---|
@@ -33,6 +40,7 @@ Este inventário é parcial: a lista de repositórios acessíveis pela conexão 
 | NEXA ONE | Planejado; sem app funcional neste repositório |
 | NEXA CONNECT | Planejado; nenhum conector executável validado |
 | Ecosystem Core | Planejado; sem serviços implantados |
+| Policy Engine de referência | Código inicial criado; CI pendente; não usar como único controle em produção |
 | Inteligência/orquestrador | Planejado; sem runtime próprio validado |
 | CI/CD e testes deste repositório | Ainda não configurados |
 | Monitoramento/produção | Não implantados |
@@ -47,11 +55,12 @@ Este inventário é parcial: a lista de repositórios acessíveis pela conexão 
 ## Riscos e pendências prioritários
 1. Decidir se este repositório deve permanecer público; revisar licença e direitos de publicação.
 2. Concluir inventário completo de projetos, branches, workflows, issues, releases e artefatos.
-3. Obter e comparar execuções recentes de CI e artefatos reais de Nextory e Ninja Shobu.
-4. Definir requisitos mensuráveis de disponibilidade, latência, custo, retenção, recuperação e escala.
-5. Desenhar threat model, modelo de identidade/tenancy e contratos de integração.
-6. Construir prova de conceito MCP/API somente leitura com servidor revisado, escopos mínimos, schemas fixados e sandbox.
-7. Não contratar Serpstat sem análise de valor/custo e aprovação explícita.
+3. Confirmar execução da CI inicial da NEXA e corrigir qualquer falha.
+4. Obter e comparar execuções recentes de CI e artefatos reais de Nextory e Ninja Shobu.
+5. Definir requisitos mensuráveis de disponibilidade, latência, custo, retenção, recuperação e escala.
+6. Desenhar threat model, modelo de identidade/tenancy e contratos de integração.
+7. Construir prova de conceito MCP/API somente leitura com servidor revisado, escopos mínimos, schemas fixados e sandbox.
+8. Não contratar Serpstat sem análise de valor/custo e aprovação explícita.
 
 ## Critério de conclusão
 Uma funcionalidade só será classificada como implementada quando houver código versionado, teste reproduzível, resultado observado e limitações documentadas. Uma integração só será validada após teste de autorização, sucesso, falha, repetição segura, revogação e observabilidade.
