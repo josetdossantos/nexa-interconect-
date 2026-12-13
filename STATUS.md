@@ -3,15 +3,17 @@
 **Última atualização:** 2026-12-12  
 **Repositório:** `josetdossantos/nexa-interconect-`  
 **Branch:** `main`  
-**Última atualização desta auditoria:** 2026-12-12
+**Última atualização desta auditoria:** 2026-12-12  
+**HEAD observado:** `da5ec64e8027eddd2fa33fd6b66995efaeb9c6a2`
 
 ## Estado confirmado neste ciclo
 - Repositório público localizado e acessível pela integração GitHub autorizada.
 - Antes da inicialização, estava vazio.
-- 19 arquivos documentais/de orientação foram criados em commits remotos e a árvore recursiva da branch `main` foi consultada para confirmar a presença da estrutura.
+- 25 arquivos de documentação, configuração e código inicial foram criados em commits remotos e a árvore recursiva da branch `main` foi consultada para confirmar a presença da estrutura.
 - Foram criadas visão, arquitetura lógica, roadmap, governança, decisões, segurança, contribuição, estratégia de testes e diretórios iniciais de módulos.
 - Pesquisa de segurança MCP/Agentes e observabilidade registrada em `docs/RESEARCH_BASELINE.md`.
-- Primeiro módulo executável criado: policy engine em `src/policy-engine.mjs`, com testes nativos em `tests/policy-engine.test.mjs` e workflow `core-ci.yml`. Os testes foram escritos, mas a execução CI deste novo repositório ainda não apareceu na consulta; portanto, o resultado permanece pendente de verificação.
+- Primeiro módulo executável criado: policy engine em `src/policy-engine.mjs`, com 9 testes em `tests/policy-engine.test.mjs`, scripts npm e workflow `core-ci.yml`.
+- CI da NEXA: primeira execução falhou porque o workflow não fazia checkout do código. A falha foi identificada, documentada e corrigida; execução posterior passou com checkout do SHA exato, verificação de sintaxe e testes. Run: https://github.com/josetdossantos/nexa-interconect-/actions/runs/49052062526 (commit testado `ea605adfb08fda390a84d4a7e5d4260f33dd21cb`). O HEAD atual contém depois apenas a documentação do incidente.
 - Nenhum outro repositório foi alterado neste ciclo.
 
 ## Inventário preliminar dos repositórios visíveis
@@ -40,7 +42,7 @@ Este inventário é parcial: a lista de repositórios acessíveis pela conexão 
 | NEXA ONE | Planejado; sem app funcional neste repositório |
 | NEXA CONNECT | Planejado; nenhum conector executável validado |
 | Ecosystem Core | Planejado; sem serviços implantados |
-| Policy Engine de referência | Código inicial criado; CI pendente; não usar como único controle em produção |
+| Policy Engine de referência | Código inicial criado; sintaxe e 9 testes aprovados na CI; não usar como único controle em produção |
 | Inteligência/orquestrador | Planejado; sem runtime próprio validado |
 | CI/CD e testes deste repositório | Ainda não configurados |
 | Monitoramento/produção | Não implantados |
