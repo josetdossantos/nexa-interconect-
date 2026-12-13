@@ -1,0 +1,21 @@
+name: NEXA Core CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  policy-core:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify Node.js runtime
+        run: node --version
+      - name: Syntax check
+        run: npm run check
+      - name: Unit tests
+        run: npm test
