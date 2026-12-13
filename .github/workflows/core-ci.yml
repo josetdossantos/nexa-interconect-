@@ -13,6 +13,15 @@ jobs:
   policy-core:
     runs-on: ubuntu-latest
     steps:
+      - name: Fetch exact commit without third-party actions
+        env:
+          REPOSITORY: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          git init .
+          git remote add origin "https://github.com/${REPOSITORY}.git"
+          git fetch --depth=1 origin "${COMMIT_SHA}"
+          git checkout --detach FETCH_HEAD
       - name: Verify Node.js runtime
         run: node --version
       - name: Syntax check
