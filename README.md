@@ -1,0 +1,43 @@
+# NEXA INTERCONECT
+**Um universo. Todas as conexões. Inteligência em movimento.**
+
+NEXA INTERCONECT é a iniciativa de construir um ecossistema modular que conecta pessoas, aplicações, serviços, dados e agentes de IA por interfaces explícitas, seguras, auditáveis e substituíveis.
+
+> **Estado atual:** fundação documental inicial. Este repositório começou vazio. Os documentos descrevem arquitetura e plano; não afirmam que serviços ou aplicativos estejam implementados.
+
+## Objetivos
+- Oferecer uma experiência central por meio da futura **NEXA ONE**.
+- Conectar sistemas por meio da **NEXA CONNECT**.
+- Compartilhar capacidades comuns pelo **Ecosystem Core**.
+- Coordenar modelos e agentes por uma camada de inteligência intercambiável.
+- Preservar a independência, os dados e os ciclos de entrega dos produtos integrantes.
+
+## Princípios
+1. Segurança e privacidade desde o desenho.
+2. Menor privilégio e autorização explícita.
+3. Padrões abertos e portabilidade.
+4. Modularidade e substituição de fornecedores.
+5. Evidência antes de declarar sucesso.
+6. Isolamento entre projetos e organizações.
+7. Acessibilidade, transparência e sustentabilidade.
+
+## Mapa do repositório
+- `docs/`: visão, arquitetura, governança, decisões e roteiro.
+- `architecture/`: limites e contratos dos módulos.
+- `integrations/`: padrões e adaptadores externos.
+- `agents/`: especificação de agentes.
+- `security/`: requisitos e controles.
+- `infrastructure/`: ambientes e operação.
+- `tests/`: estratégia de qualidade.
+
+## Estado e próximos passos
+Consulte [STATUS.md](STATUS.md) para distinguir o que existe do que está planejado e [docs/ROADMAP.md](docs/ROADMAP.md) para as etapas de construção.
+
+## Produtos relacionados
+NEXORA, Nexus Shobu, Ninja Shobu, Conecta RP, PRATIQUE/VISORUM e ICGC permanecem produtos/projetos distintos. Este repositório não os incorpora nem altera seus códigos. Integrações futuras exigirão contratos e autorização próprios.
+
+## Segurança
+Não publique tokens, senhas, chaves privadas, dados pessoais, dumps de produção ou credenciais. Consulte [SECURITY.md](SECURITY.md).
+
+## Licença
+Nenhuma licença de código foi escolhida nesta etapa. Até que uma decisão explícita seja tomada, não presuma permissão para reutilizar, redistribuir ou explorar comercialmente o conteúdo.
