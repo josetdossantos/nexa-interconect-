@@ -331,7 +331,8 @@ class NexiraStore:
             self.db.backup(snapshot)
             if snapshot.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise sqlite3.DatabaseError("encrypted_backup_snapshot_integrity_failed")
-            plaintext = ("\n".join(snapshot.iterdump()) + "\n").encode("utf-8")
+            dump_lines = [line for line in snapshot.iterdump() if "memory_fts" not in line]
+            plaintext = ("\n".join(dump_lines) + "\n").encode("utf-8")
         finally:
             snapshot.close()
         nonce = secrets.token_bytes(12)
@@ -368,6 +369,14 @@ class NexiraStore:
         temporary = destination.with_name(destination.name + ".restore.tmp")
         try:
             snapshot.executescript(plaintext.decode("utf-8"))
+            snapshot.execute("CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(memory_id UNINDEXED, space_id UNINDEXED, content)")
+            snapshot.execute("""INSERT INTO memory_fts(memory_id,space_id,content)
+                SELECT DISTINCT m.id,m.space_id,m.content FROM memories m
+                JOIN consents c ON c.id=m.consent_id
+                JOIN memory_sources ms ON ms.memory_id=m.id
+                JOIN sources s ON s.id=ms.source_id
+                WHERE m.lifecycle_status='active' AND c.status='active'
+                  AND c.revoked_at IS NULL AND s.status='active'""")
             if snapshot.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise sqlite3.DatabaseError("decrypted_backup_integrity_failed")
             target = sqlite3.connect(str(temporary))
