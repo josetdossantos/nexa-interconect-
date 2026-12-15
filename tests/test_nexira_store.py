@@ -104,6 +104,20 @@ class NexiraStoreTests(unittest.TestCase):
         self.assertIsNone(stored["payload"])
         self.assertTrue(self.store.purge_invalidated_artifact_record(artifact,self.actor))
         self.assertEqual(self.store.list_invalidated_artifacts(self.space,self.actor),[])
+    def test_encrypted_export_round_trip_and_tamper_detection(self):
+        self.store.remember(self.space,self.actor,self.consent,self.source,"Export privado confidencial")
+        key=NexiraStore.generate_backup_key()
+        archive=self.root/"memory-export.nxenc"
+        meta=self.store.export_encrypted_to(self.space,self.actor,archive,key)
+        self.assertNotIn(b"Export privado confidencial",archive.read_bytes())
+        imported=self.store.import_encrypted_space(archive,self.actor,"Export restaurado",OPS,key,meta["sha256"])
+        restored=self.store.retrieve("confidencial",imported["space_id"],self.actor)
+        self.assertEqual(restored[0]["content"],"Export privado confidencial")
+        tampered=bytearray(archive.read_bytes()); tampered[-1] ^= 1
+        archive.write_bytes(tampered)
+        with self.assertRaises(ValueError):
+            self.store.import_encrypted_space(archive,self.actor,"Export adulterado",OPS,key,meta["sha256"])
+
     def test_encrypted_backup_round_trip_and_wrong_key(self):
         self.store.remember(self.space,self.actor,self.consent,self.source,"Conteúdo protegido por AES")
         key=NexiraStore.generate_backup_key()
