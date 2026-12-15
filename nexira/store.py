@@ -85,14 +85,13 @@ class NexiraStore:
         if not owner_id.strip() or not label.strip(): raise ValueError("owner_and_label_required")
         sid=uid()
         with self._tx():
-            self.db.execute("INSERT INTO memory_spaces VALUES(?,?,?,?,?,?, 'active')",
-                (sid, owner_id, project_id, participant_id, label, now()))
+            self.db.execute("INSERT INTO memory_spaces VALUES(?,?,?,?,?,?, 'active')",(sid,owner_id,project_id,participant_id,label,now()))
             self._audit(owner_id,sid,"create_space",sid)
         return sid
 
     def grant_consent(self, space_id, actor, subject_id, source_scope, purpose, allowed_operations, expires_at=None):
         self._space(space_id, actor)
-        if not all([subject_id, source_scope, purpose]) or not allowed_operations: raise ValueError("consent_fields_required")
+        if not all([subject_id,source_scope,purpose]) or not allowed_operations: raise ValueError("consent_fields_required")
         cid=uid()
         with self._tx():
             self.db.execute("INSERT INTO consents VALUES(?,?,?,?,?,?,?,?,?,NULL,'active')",
@@ -101,10 +100,8 @@ class NexiraStore:
         return cid
 
     def _valid_consent(self, consent_id, space_id, actor, operation):
-        c=self.db.execute("SELECT * FROM consents WHERE id=? AND space_id=? AND owner_id=? AND status='active'",
-                          (consent_id,space_id,actor)).fetchone()
-        if not c or c["revoked_at"] or (c["expires_at"] and c["expires_at"] <= now()):
-            raise PermissionError("valid_consent_required")
+        c=self.db.execute("SELECT * FROM consents WHERE id=? AND space_id=? AND owner_id=? AND status='active'",(consent_id,space_id,actor)).fetchone()
+        if not c or c["revoked_at"] or (c["expires_at"] and c["expires_at"] <= now()): raise PermissionError("valid_consent_required")
         if operation not in json.loads(c["allowed_operations"]): raise PermissionError("consent_operation_not_allowed")
         return c
 
@@ -114,24 +111,20 @@ class NexiraStore:
         self._valid_consent(consent_id,space_id,actor,"ingest")
         sid=uid(); digest=hashlib.sha256(content.encode()).hexdigest()
         with self._tx():
-            self.db.execute("INSERT INTO sources VALUES(?,?,?,?,?,?,?,'active')",
-                (sid,space_id,source_type,source_ref,now(),consent_id,digest))
+            self.db.execute("INSERT INTO sources VALUES(?,?,?,?,?,?,?,'active')",(sid,space_id,source_type,source_ref,now(),consent_id,digest))
             self._audit(actor,space_id,"add_source",sid,{"source_type":source_type,"content_hash":digest})
         return sid
 
-    def remember(self, space_id, actor, consent_id, source_id, content, memory_type="fact",
-                 epistemic_status="reported", confidence=None, confidence_basis=None, occurred_at=None):
+    def remember(self, space_id, actor, consent_id, source_id, content, memory_type="fact", epistemic_status="reported", confidence=None, confidence_basis=None, occurred_at=None):
         self._space(space_id,actor); self._valid_consent(consent_id,space_id,actor,"remember")
         if epistemic_status not in EPISTEMIC: raise ValueError("invalid_epistemic_status")
         if not isinstance(content,str) or not content.strip(): raise ValueError("content_required")
         if confidence is not None and not 0 <= float(confidence) <= 1: raise ValueError("confidence_out_of_range")
-        source=self.db.execute("SELECT * FROM sources WHERE id=? AND space_id=? AND status='active' AND consent_id=?",
-                               (source_id,space_id,consent_id)).fetchone()
+        source=self.db.execute("SELECT * FROM sources WHERE id=? AND space_id=? AND status='active' AND consent_id=?",(source_id,space_id,consent_id)).fetchone()
         if not source: raise PermissionError("active_source_in_same_space_required")
         mid=uid(); stamp=now()
         with self._tx():
-            self.db.execute("INSERT INTO memories VALUES(?,?,?,?,?,?,?,?,?,?,?,1,'active')",
-                (mid,space_id,memory_type,epistemic_status,content,confidence,confidence_basis,occurred_at,stamp,actor,consent_id))
+            self.db.execute("INSERT INTO memories VALUES(?,?,?,?,?,?,?,?,?,?,?,1,'active')",(mid,space_id,memory_type,epistemic_status,content,confidence,confidence_basis,occurred_at,stamp,actor,consent_id))
             self.db.execute("INSERT INTO memory_sources VALUES(?,?, 'supports')",(mid,source_id))
             self.db.execute("INSERT INTO memory_versions VALUES(?,?,?,?,'initial',?,?)",(mid,1,content,epistemic_status,actor,stamp))
             self.db.execute("INSERT INTO memory_fts VALUES(?,?,?)",(mid,space_id,content))
@@ -141,18 +134,16 @@ class NexiraStore:
     def retrieve(self, query, space_id, actor, limit=20):
         self._space(space_id,actor)
         if not query.strip(): return []
-        rows=self.db.execute("""SELECT m.*, s.id source_id, s.source_type, s.source_ref,
-            s.captured_at, s.content_hash FROM memory_fts f
-            JOIN memories m ON m.id=f.memory_id JOIN memory_sources ms ON ms.memory_id=m.id
+        rows=self.db.execute("""SELECT m.*, s.id source_id, s.source_type, s.source_ref, s.captured_at, s.content_hash, c.allowed_operations
+            FROM memory_fts f JOIN memories m ON m.id=f.memory_id JOIN memory_sources ms ON ms.memory_id=m.id
             JOIN sources s ON s.id=ms.source_id JOIN consents c ON c.id=m.consent_id
             WHERE memory_fts MATCH ? AND f.space_id=? AND m.lifecycle_status='active'
               AND s.status='active' AND c.status='active' AND c.revoked_at IS NULL
-            ORDER BY m.recorded_at DESC LIMIT ?""",
-            (query.replace('"','""'),space_id,min(max(int(limit),1),100))).fetchall()
+            ORDER BY m.recorded_at DESC LIMIT ?""",(query.replace('"','""'),space_id,min(max(int(limit),1),100))).fetchall()
         results=[]
         for row in rows:
-            item=dict(row); item["is_confirmed_fact"] = item["epistemic_status"]=="verified"
-            results.append(item)
+            if "read" not in json.loads(row["allowed_operations"]): continue
+            item=dict(row); item["is_confirmed_fact"]=item["epistemic_status"]=="verified"; results.append(item)
         with self._tx(): self._audit(actor,space_id,"retrieve",None,{"result_count":len(results)})
         return results
 
@@ -196,6 +187,10 @@ class NexiraStore:
 
     def export_space(self, space_id, actor):
         self._space(space_id,actor)
+        denied=self.db.execute("""SELECT 1 FROM memories m JOIN consents c ON c.id=m.consent_id
+            WHERE m.space_id=? AND m.lifecycle_status='active' AND c.status='active'
+            AND c.revoked_at IS NULL AND c.allowed_operations NOT LIKE '%"export"%' LIMIT 1""",(space_id,)).fetchone()
+        if denied: raise PermissionError("export_consent_required")
         space=dict(self.db.execute("SELECT * FROM memory_spaces WHERE id=?",(space_id,)).fetchone())
         memories=[dict(r) for r in self.db.execute("SELECT * FROM memories WHERE space_id=? AND lifecycle_status='active'",(space_id,))]
         sources=[dict(r) for r in self.db.execute("SELECT * FROM sources WHERE space_id=? AND status='active'",(space_id,))]
