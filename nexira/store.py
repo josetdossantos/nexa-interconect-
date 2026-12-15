@@ -412,7 +412,7 @@ class NexiraStore:
             "versions": [dict(r) for r in self.db.execute("""SELECT v.* FROM memory_versions v
                 JOIN memories m ON m.id=v.memory_id WHERE m.space_id=?""", (space_id,))],
             "derived_artifacts": [dict(r) for r in self.db.execute(
-                "SELECT id,space_id,kind,memory_ids,source_ids,content_hash,status,created_at,invalidated_at FROM derived_artifacts WHERE space_id=? AND status='active'", (space_id,))]
+                "SELECT id,space_id,kind,memory_ids,source_ids,content_hash,status,created_at,invalidated_at FROM derived_artifacts WHERE space_id=? AND status IN ('active','reference_only')", (space_id,))]
         }
         payload["manifest_sha256"] = hashlib.sha256(_canonical(payload)).hexdigest()
         return payload
