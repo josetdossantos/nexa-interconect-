@@ -13,7 +13,8 @@ The prototype uses SQLite plus the `cryptography` package for authenticated encr
 - Export contains lineage metadata only, never derivative payload bytes. Re-import marks those records `reference_only`; the derivative must be rebuilt from the imported memory data.
 
 ## Portability and encrypted backups
-- `export_json` emits a canonical SHA-256 manifest. `import_space` verifies it, remaps IDs, preserves provenance and version history, and requires a fresh consent grant.
+- `export_json` emits a canonical SHA-256 manifest (plaintext; use only when appropriate). `import_space` verifies it, remaps IDs, preserves provenance and version history, and requires a fresh consent grant.
+- `export_encrypted_to` and `import_encrypted_space` protect portable exports with AES-256-GCM; the plaintext JSON remains in memory only and the inner manifest is also verified.
 - `generate_backup_key` creates a random 256-bit key. The caller must store it separately in a secure key store; NEXIRA never writes the key beside the archive.
 - `backup_encrypted_to` creates a verified SQLite online backup in a short-lived mode-0600 staging file, then encrypts it with AES-256-GCM (authenticated encryption) and removes the staging file immediately. Flash storage cannot guarantee forensic erasure of the staging file's old blocks.
 - `restore_encrypted_backup` checks the archive SHA-256, authenticates/decrypts with AES-GCM, validates SQLite integrity, and atomically installs the restored database.
