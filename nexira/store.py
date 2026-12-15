@@ -1,6 +1,6 @@
 """NEXIRA local-first memory store (SQLite, Python standard library only)."""
 from __future__ import annotations
-import hashlib, json, sqlite3, uuid
+import hashlib, json, os, sqlite3, uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,8 +14,18 @@ def now() -> str:
 def uid() -> str:
     return str(uuid.uuid4())
 
+def _canonical(value) -> bytes:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+def _sha256_file(path: str | Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
 class NexiraStore:
-    """SQLite store. Actor ownership and consent are checked by every operation."""
+    """SQLite prototype. Actor ownership is checked; actor IDs are not authentication."""
     def __init__(self, database: str | Path):
         self.database = str(database)
         if self.database != ":memory:":
@@ -74,7 +84,8 @@ class NexiraStore:
 
     def _space(self, space_id, actor):
         row = self.db.execute("SELECT * FROM memory_spaces WHERE id=? AND owner_id=? AND status='active'", (space_id, actor)).fetchone()
-        if not row: raise PermissionError("space_not_found_or_forbidden")
+        if not row:
+            raise PermissionError("space_not_found_or_forbidden")
         return row
 
     def _audit(self, actor, space, op, target, metadata=None):
@@ -82,122 +93,289 @@ class NexiraStore:
             (uid(), actor, space, op, target, now(), "success", json.dumps(metadata or {}, sort_keys=True)))
 
     def create_space(self, owner_id, label, project_id=None, participant_id=None):
-        if not owner_id.strip() or not label.strip(): raise ValueError("owner_and_label_required")
-        sid=uid()
+        if not owner_id.strip() or not label.strip():
+            raise ValueError("owner_and_label_required")
+        sid = uid()
         with self._tx():
-            self.db.execute("INSERT INTO memory_spaces VALUES(?,?,?,?,?,?, 'active')",(sid,owner_id,project_id,participant_id,label,now()))
-            self._audit(owner_id,sid,"create_space",sid)
+            self.db.execute("INSERT INTO memory_spaces VALUES(?,?,?,?,?,?, 'active')",
+                (sid, owner_id, project_id, participant_id, label, now()))
+            self._audit(owner_id, sid, "create_space", sid)
         return sid
 
     def grant_consent(self, space_id, actor, subject_id, source_scope, purpose, allowed_operations, expires_at=None):
         self._space(space_id, actor)
-        if not all([subject_id,source_scope,purpose]) or not allowed_operations: raise ValueError("consent_fields_required")
-        cid=uid()
+        if not all([subject_id, source_scope, purpose]) or not allowed_operations:
+            raise ValueError("consent_fields_required")
+        cid = uid()
         with self._tx():
             self.db.execute("INSERT INTO consents VALUES(?,?,?,?,?,?,?,?,?,NULL,'active')",
-                (cid,actor,space_id,subject_id,source_scope,purpose,json.dumps(sorted(set(allowed_operations))),now(),expires_at))
-            self._audit(actor,space_id,"grant_consent",cid)
+                (cid, actor, space_id, subject_id, source_scope, purpose, json.dumps(sorted(set(allowed_operations))), now(), expires_at))
+            self._audit(actor, space_id, "grant_consent", cid)
         return cid
 
     def _valid_consent(self, consent_id, space_id, actor, operation):
-        c=self.db.execute("SELECT * FROM consents WHERE id=? AND space_id=? AND owner_id=? AND status='active'",(consent_id,space_id,actor)).fetchone()
-        if not c or c["revoked_at"] or (c["expires_at"] and c["expires_at"] <= now()): raise PermissionError("valid_consent_required")
-        if operation not in json.loads(c["allowed_operations"]): raise PermissionError("consent_operation_not_allowed")
+        c = self.db.execute("SELECT * FROM consents WHERE id=? AND space_id=? AND owner_id=? AND status='active'",
+                            (consent_id, space_id, actor)).fetchone()
+        if not c or c["revoked_at"] or (c["expires_at"] and c["expires_at"] <= now()):
+            raise PermissionError("valid_consent_required")
+        if operation not in json.loads(c["allowed_operations"]):
+            raise PermissionError("consent_operation_not_allowed")
         return c
 
     def add_source(self, space_id, actor, consent_id, source_type, content, source_ref=None):
-        self._space(space_id,actor)
-        if source_type not in SOURCE_TYPES: raise ValueError("invalid_source_type")
-        self._valid_consent(consent_id,space_id,actor,"ingest")
-        sid=uid(); digest=hashlib.sha256(content.encode()).hexdigest()
+        self._space(space_id, actor)
+        if source_type not in SOURCE_TYPES:
+            raise ValueError("invalid_source_type")
+        self._valid_consent(consent_id, space_id, actor, "ingest")
+        sid = uid()
+        digest = hashlib.sha256(content.encode()).hexdigest()
         with self._tx():
-            self.db.execute("INSERT INTO sources VALUES(?,?,?,?,?,?,?,'active')",(sid,space_id,source_type,source_ref,now(),consent_id,digest))
-            self._audit(actor,space_id,"add_source",sid,{"source_type":source_type,"content_hash":digest})
+            self.db.execute("INSERT INTO sources VALUES(?,?,?,?,?,?,?,'active')",
+                (sid, space_id, source_type, source_ref, now(), consent_id, digest))
+            self._audit(actor, space_id, "add_source", sid, {"source_type": source_type, "content_hash": digest})
         return sid
 
-    def remember(self, space_id, actor, consent_id, source_id, content, memory_type="fact", epistemic_status="reported", confidence=None, confidence_basis=None, occurred_at=None):
-        self._space(space_id,actor); self._valid_consent(consent_id,space_id,actor,"remember")
-        if epistemic_status not in EPISTEMIC: raise ValueError("invalid_epistemic_status")
-        if not isinstance(content,str) or not content.strip(): raise ValueError("content_required")
-        if confidence is not None and not 0 <= float(confidence) <= 1: raise ValueError("confidence_out_of_range")
-        source=self.db.execute("SELECT * FROM sources WHERE id=? AND space_id=? AND status='active' AND consent_id=?",(source_id,space_id,consent_id)).fetchone()
-        if not source: raise PermissionError("active_source_in_same_space_required")
-        mid=uid(); stamp=now()
+    def remember(self, space_id, actor, consent_id, source_id, content, memory_type="fact",
+                 epistemic_status="reported", confidence=None, confidence_basis=None, occurred_at=None):
+        self._space(space_id, actor)
+        self._valid_consent(consent_id, space_id, actor, "remember")
+        if epistemic_status not in EPISTEMIC:
+            raise ValueError("invalid_epistemic_status")
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("content_required")
+        if confidence is not None and not 0 <= float(confidence) <= 1:
+            raise ValueError("confidence_out_of_range")
+        source = self.db.execute("SELECT * FROM sources WHERE id=? AND space_id=? AND status='active' AND consent_id=?",
+                                 (source_id, space_id, consent_id)).fetchone()
+        if not source:
+            raise PermissionError("active_source_in_same_space_required")
+        mid = uid()
+        stamp = now()
         with self._tx():
-            self.db.execute("INSERT INTO memories VALUES(?,?,?,?,?,?,?,?,?,?,?,1,'active')",(mid,space_id,memory_type,epistemic_status,content,confidence,confidence_basis,occurred_at,stamp,actor,consent_id))
-            self.db.execute("INSERT INTO memory_sources VALUES(?,?, 'supports')",(mid,source_id))
-            self.db.execute("INSERT INTO memory_versions VALUES(?,?,?,?,'initial',?,?)",(mid,1,content,epistemic_status,actor,stamp))
-            self.db.execute("INSERT INTO memory_fts VALUES(?,?,?)",(mid,space_id,content))
-            self._audit(actor,space_id,"remember",mid)
+            self.db.execute("INSERT INTO memories VALUES(?,?,?,?,?,?,?,?,?,?,?,1,'active')",
+                (mid, space_id, memory_type, epistemic_status, content, confidence, confidence_basis, occurred_at, stamp, actor, consent_id))
+            self.db.execute("INSERT INTO memory_sources VALUES(?,?, 'supports')", (mid, source_id))
+            self.db.execute("INSERT INTO memory_versions VALUES(?,?,?,?,'initial',?,?)", (mid, 1, content, epistemic_status, actor, stamp))
+            self.db.execute("INSERT INTO memory_fts VALUES(?,?,?)", (mid, space_id, content))
+            self._audit(actor, space_id, "remember", mid)
         return mid
 
     def retrieve(self, query, space_id, actor, limit=20):
-        self._space(space_id,actor)
-        if not query.strip(): return []
-        rows=self.db.execute("""SELECT m.*, s.id source_id, s.source_type, s.source_ref, s.captured_at, s.content_hash, c.allowed_operations
-            FROM memory_fts f JOIN memories m ON m.id=f.memory_id JOIN memory_sources ms ON ms.memory_id=m.id
-            JOIN sources s ON s.id=ms.source_id JOIN consents c ON c.id=m.consent_id
+        self._space(space_id, actor)
+        if not query.strip():
+            return []
+        rows = self.db.execute("""SELECT m.*, s.id source_id, s.source_type, s.source_ref,
+            s.captured_at, s.content_hash, c.allowed_operations
+            FROM memory_fts f JOIN memories m ON m.id=f.memory_id
+            JOIN memory_sources ms ON ms.memory_id=m.id JOIN sources s ON s.id=ms.source_id
+            JOIN consents c ON c.id=m.consent_id
             WHERE memory_fts MATCH ? AND f.space_id=? AND m.lifecycle_status='active'
               AND s.status='active' AND c.status='active' AND c.revoked_at IS NULL
-            ORDER BY m.recorded_at DESC LIMIT ?""",(query.replace('"','""'),space_id,min(max(int(limit),1),100))).fetchall()
-        results=[]
+            ORDER BY m.recorded_at DESC LIMIT ?""",
+            (query.replace('"', '""'), space_id, min(max(int(limit), 1), 100))).fetchall()
+        results = []
         for row in rows:
-            if "read" not in json.loads(row["allowed_operations"]): continue
-            item=dict(row); item["is_confirmed_fact"]=item["epistemic_status"]=="verified"; results.append(item)
-        with self._tx(): self._audit(actor,space_id,"retrieve",None,{"result_count":len(results)})
+            if "read" not in json.loads(row["allowed_operations"]):
+                continue
+            item = dict(row)
+            item["is_confirmed_fact"] = item["epistemic_status"] == "verified"
+            results.append(item)
+        with self._tx():
+            self._audit(actor, space_id, "retrieve", None, {"result_count": len(results)})
         return results
 
     def correct(self, memory_id, actor, replacement, reason, epistemic_status=None):
-        row=self.db.execute("SELECT * FROM memories WHERE id=? AND lifecycle_status='active'",(memory_id,)).fetchone()
-        if not row: raise KeyError("memory_not_found")
-        self._space(row["space_id"],actor); self._valid_consent(row["consent_id"],row["space_id"],actor,"correct")
-        status=epistemic_status or row["epistemic_status"]
-        if status not in EPISTEMIC or not replacement.strip() or not reason.strip(): raise ValueError("correction_fields_required")
-        version=row["current_version"]+1; stamp=now()
+        row = self.db.execute("SELECT * FROM memories WHERE id=? AND lifecycle_status='active'", (memory_id,)).fetchone()
+        if not row:
+            raise KeyError("memory_not_found")
+        self._space(row["space_id"], actor)
+        self._valid_consent(row["consent_id"], row["space_id"], actor, "correct")
+        status = epistemic_status or row["epistemic_status"]
+        if status not in EPISTEMIC or not replacement.strip() or not reason.strip():
+            raise ValueError("correction_fields_required")
+        version = row["current_version"] + 1
+        stamp = now()
         with self._tx():
-            self.db.execute("INSERT INTO memory_versions VALUES(?,?,?,?,?,?,?)",(memory_id,version,replacement,status,reason,actor,stamp))
-            self.db.execute("UPDATE memories SET content=?,epistemic_status=?,current_version=? WHERE id=?",(replacement,status,version,memory_id))
-            self.db.execute("DELETE FROM memory_fts WHERE memory_id=?",(memory_id,))
-            self.db.execute("INSERT INTO memory_fts VALUES(?,?,?)",(memory_id,row["space_id"],replacement))
-            self._audit(actor,row["space_id"],"correct",memory_id,{"version":version,"reason":reason})
+            self.db.execute("INSERT INTO memory_versions VALUES(?,?,?,?,?,?,?)",
+                (memory_id, version, replacement, status, reason, actor, stamp))
+            self.db.execute("UPDATE memories SET content=?,epistemic_status=?,current_version=? WHERE id=?",
+                (replacement, status, version, memory_id))
+            self.db.execute("DELETE FROM memory_fts WHERE memory_id=?", (memory_id,))
+            self.db.execute("INSERT INTO memory_fts VALUES(?,?,?)", (memory_id, row["space_id"], replacement))
+            self._audit(actor, row["space_id"], "correct", memory_id, {"version": version, "reason": reason})
         return version
 
     def revoke_consent(self, consent_id, actor):
-        c=self.db.execute("SELECT * FROM consents WHERE id=? AND owner_id=?",(consent_id,actor)).fetchone()
-        if not c: raise PermissionError("consent_not_found_or_forbidden")
+        c = self.db.execute("SELECT * FROM consents WHERE id=? AND owner_id=?", (consent_id, actor)).fetchone()
+        if not c:
+            raise PermissionError("consent_not_found_or_forbidden")
         with self._tx():
-            self.db.execute("UPDATE consents SET status='revoked',revoked_at=? WHERE id=?",(now(),consent_id))
-            self.db.execute("UPDATE sources SET status='revoked' WHERE consent_id=?",(consent_id,))
-            self.db.execute("DELETE FROM memory_fts WHERE memory_id IN (SELECT id FROM memories WHERE consent_id=?)",(consent_id,))
-            self.db.execute("UPDATE memories SET lifecycle_status='deletion_pending' WHERE consent_id=?",(consent_id,))
-            self._audit(actor,c["space_id"],"revoke_consent",consent_id)
-        return self.db.execute("SELECT COUNT(*) FROM memories WHERE consent_id=? AND lifecycle_status='deletion_pending'",(consent_id,)).fetchone()[0]
+            self.db.execute("UPDATE consents SET status='revoked',revoked_at=? WHERE id=?", (now(), consent_id))
+            self.db.execute("UPDATE sources SET status='revoked' WHERE consent_id=?", (consent_id,))
+            self.db.execute("DELETE FROM memory_fts WHERE memory_id IN (SELECT id FROM memories WHERE consent_id=?)", (consent_id,))
+            self.db.execute("UPDATE memories SET lifecycle_status='deletion_pending' WHERE consent_id=?", (consent_id,))
+            self._audit(actor, c["space_id"], "revoke_consent", consent_id)
+        return self.db.execute("SELECT COUNT(*) FROM memories WHERE consent_id=? AND lifecycle_status='deletion_pending'",
+                               (consent_id,)).fetchone()[0]
+
+    def purge_revoked_consent(self, consent_id, actor):
+        """Permanently remove memory/source content derived under a revoked consent; retain a minimal audit tombstone."""
+        c = self.db.execute("SELECT * FROM consents WHERE id=? AND owner_id=? AND status='revoked'",
+                            (consent_id, actor)).fetchone()
+        if not c:
+            raise PermissionError("revoked_consent_required")
+        space_id = c["space_id"]
+        with self._tx():
+            memory_ids = [r["id"] for r in self.db.execute("SELECT id FROM memories WHERE consent_id=?", (consent_id,))]
+            source_ids = [r["id"] for r in self.db.execute("SELECT id FROM sources WHERE consent_id=?", (consent_id,))]
+            for mid in memory_ids:
+                self.db.execute("DELETE FROM memory_fts WHERE memory_id=?", (mid,))
+                self.db.execute("DELETE FROM memory_sources WHERE memory_id=?", (mid,))
+                self.db.execute("DELETE FROM memory_versions WHERE memory_id=?", (mid,))
+            self.db.execute("DELETE FROM memories WHERE consent_id=?", (consent_id,))
+            self.db.execute("DELETE FROM sources WHERE consent_id=?", (consent_id,))
+            self._audit(actor, space_id, "purge_revoked_consent", consent_id,
+                        {"memories_purged": len(memory_ids), "sources_purged": len(source_ids)})
+        return {"memories_purged": len(memory_ids), "sources_purged": len(source_ids), "audit_retained": True}
 
     def delete_memory(self, memory_id, actor):
-        row=self.db.execute("SELECT * FROM memories WHERE id=?",(memory_id,)).fetchone()
-        if not row: return False
-        self._space(row["space_id"],actor)
+        row = self.db.execute("SELECT * FROM memories WHERE id=? AND lifecycle_status='active'", (memory_id,)).fetchone()
+        if not row:
+            return False
+        self._space(row["space_id"], actor)
+        self._valid_consent(row["consent_id"], row["space_id"], actor, "delete")
         with self._tx():
-            self.db.execute("DELETE FROM memory_fts WHERE memory_id=?",(memory_id,))
-            self.db.execute("DELETE FROM memory_sources WHERE memory_id=?",(memory_id,))
-            self.db.execute("DELETE FROM memory_versions WHERE memory_id=?",(memory_id,))
-            self.db.execute("DELETE FROM memories WHERE id=?",(memory_id,))
-            self._audit(actor,row["space_id"],"delete_memory",memory_id)
+            self.db.execute("DELETE FROM memory_fts WHERE memory_id=?", (memory_id,))
+            self.db.execute("DELETE FROM memory_sources WHERE memory_id=?", (memory_id,))
+            self.db.execute("DELETE FROM memory_versions WHERE memory_id=?", (memory_id,))
+            self.db.execute("DELETE FROM memories WHERE id=?", (memory_id,))
+            self._audit(actor, row["space_id"], "delete_memory", memory_id)
         return True
 
     def export_space(self, space_id, actor):
-        self._space(space_id,actor)
-        denied=self.db.execute("""SELECT 1 FROM memories m JOIN consents c ON c.id=m.consent_id
+        self._space(space_id, actor)
+        denied = self.db.execute("""SELECT 1 FROM memories m JOIN consents c ON c.id=m.consent_id
             WHERE m.space_id=? AND m.lifecycle_status='active' AND c.status='active'
-            AND c.revoked_at IS NULL AND c.allowed_operations NOT LIKE '%"export"%' LIMIT 1""",(space_id,)).fetchone()
-        if denied: raise PermissionError("export_consent_required")
-        space=dict(self.db.execute("SELECT * FROM memory_spaces WHERE id=?",(space_id,)).fetchone())
-        memories=[dict(r) for r in self.db.execute("SELECT * FROM memories WHERE space_id=? AND lifecycle_status='active'",(space_id,))]
-        sources=[dict(r) for r in self.db.execute("SELECT * FROM sources WHERE space_id=? AND status='active'",(space_id,))]
-        links=[dict(r) for r in self.db.execute("SELECT ms.* FROM memory_sources ms JOIN memories m ON m.id=ms.memory_id WHERE m.space_id=?",(space_id,))]
-        versions=[dict(r) for r in self.db.execute("SELECT v.* FROM memory_versions v JOIN memories m ON m.id=v.memory_id WHERE m.space_id=?",(space_id,))]
-        return {"schema_version":1,"space":space,"memories":memories,"sources":sources,"memory_sources":links,"versions":versions}
+            AND c.revoked_at IS NULL AND c.allowed_operations NOT LIKE '%"export"%' LIMIT 1""", (space_id,)).fetchone()
+        if denied:
+            raise PermissionError("export_consent_required")
+        payload = {
+            "schema_version": 1,
+            "space": dict(self.db.execute("SELECT * FROM memory_spaces WHERE id=?", (space_id,)).fetchone()),
+            "memories": [dict(r) for r in self.db.execute("SELECT * FROM memories WHERE space_id=? AND lifecycle_status='active'", (space_id,))],
+            "sources": [dict(r) for r in self.db.execute("SELECT * FROM sources WHERE space_id=? AND status='active'", (space_id,))],
+            "memory_sources": [dict(r) for r in self.db.execute("""SELECT ms.* FROM memory_sources ms
+                JOIN memories m ON m.id=ms.memory_id WHERE m.space_id=?""", (space_id,))],
+            "versions": [dict(r) for r in self.db.execute("""SELECT v.* FROM memory_versions v
+                JOIN memories m ON m.id=v.memory_id WHERE m.space_id=?""", (space_id,))]
+        }
+        payload["manifest_sha256"] = hashlib.sha256(_canonical(payload)).hexdigest()
+        return payload
+
+    def export_json(self, space_id, actor):
+        return json.dumps(self.export_space(space_id, actor), ensure_ascii=False, sort_keys=True, indent=2)
+
+    def import_space(self, exported, actor, label, allowed_operations, project_id=None, participant_id=None):
+        """Import an authenticated-by-hash export into a new space with a fresh explicit consent."""
+        payload = json.loads(exported) if isinstance(exported, str) else dict(exported)
+        supplied_hash = payload.pop("manifest_sha256", None)
+        actual_hash = hashlib.sha256(_canonical(payload)).hexdigest()
+        if not supplied_hash or not hashlib.compare_digest(str(supplied_hash), actual_hash):
+            raise ValueError("export_manifest_integrity_failed")
+        if payload.get("schema_version") != 1:
+            raise ValueError("unsupported_export_schema")
+        for key in ("space", "memories", "sources", "memory_sources", "versions"):
+            if key not in payload:
+                raise ValueError("export_missing_" + key)
+        space = self.create_space(actor, label, project_id, participant_id)
+        consent = self.grant_consent(space, actor, actor, "verified_export_import",
+            "restore user-selected NEXIRA export", allowed_operations)
+        source_map = {}
+        memory_map = {}
+        with self._tx():
+            for source in payload["sources"]:
+                new_id = uid()
+                source_map[source["id"]] = new_id
+                self.db.execute("INSERT INTO sources VALUES(?,?,?,?,?,?,?,'active')",
+                    (new_id, space, "imported_record", source.get("source_ref") or source["id"],
+                     source.get("captured_at") or now(), consent, source["content_hash"]))
+            for memory in payload["memories"]:
+                new_id = uid()
+                memory_map[memory["id"]] = new_id
+                self.db.execute("INSERT INTO memories VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'active')",
+                    (new_id, space, memory["memory_type"], memory["epistemic_status"], memory["content"],
+                     memory.get("confidence"), memory.get("confidence_basis"), memory.get("occurred_at"),
+                     memory.get("recorded_at") or now(), actor, consent, int(memory.get("current_version", 1))))
+                self.db.execute("INSERT INTO memory_fts VALUES(?,?,?)", (new_id, space, memory["content"]))
+            for link in payload["memory_sources"]:
+                if link["memory_id"] in memory_map and link["source_id"] in source_map:
+                    self.db.execute("INSERT INTO memory_sources VALUES(?,?,?)",
+                        (memory_map[link["memory_id"]], source_map[link["source_id"]], link["role"]))
+            for version in payload["versions"]:
+                if version["memory_id"] in memory_map:
+                    self.db.execute("INSERT INTO memory_versions VALUES(?,?,?,?,?,?,?)",
+                        (memory_map[version["memory_id"]], version["version"], version["content"],
+                         version["epistemic_status"], version["reason"], actor, version["created_at"]))
+            self._audit(actor, space, "import_space", space,
+                        {"memories_imported": len(memory_map), "sources_imported": len(source_map)})
+        return {"space_id": space, "consent_id": consent, "memories_imported": len(memory_map),
+                "sources_imported": len(source_map), "manifest_sha256": supplied_hash}
+
+    def backup_to(self, destination):
+        """Create a consistent SQLite online backup and verify its integrity and digest."""
+        destination = Path(destination)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        target = sqlite3.connect(str(destination))
+        try:
+            self.db.backup(target)
+            check = target.execute("PRAGMA integrity_check").fetchone()[0]
+            if check != "ok":
+                raise sqlite3.DatabaseError("backup_integrity_check_failed:" + str(check))
+        finally:
+            target.close()
+        return {"path": str(destination), "sha256": _sha256_file(destination),
+                "bytes": destination.stat().st_size, "integrity": "ok"}
+
+    @staticmethod
+    def restore_backup(source, destination, expected_sha256=None):
+        """Verify a backup before atomically installing it at the destination path."""
+        source = Path(source)
+        destination = Path(destination)
+        if not source.is_file():
+            raise FileNotFoundError("backup_not_found")
+        actual_hash = _sha256_file(source)
+        if expected_sha256 and not hashlib.compare_digest(actual_hash, expected_sha256):
+            raise ValueError("backup_sha256_mismatch")
+        probe = sqlite3.connect("file:" + str(source.resolve()) + "?mode=ro", uri=True)
+        try:
+            integrity = probe.execute("PRAGMA integrity_check").fetchone()[0]
+            if integrity != "ok":
+                raise sqlite3.DatabaseError("backup_integrity_check_failed:" + str(integrity))
+            tables = {r[0] for r in probe.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            required = {"memory_spaces", "consents", "sources", "memories", "memory_sources",
+                        "memory_versions", "audit_events", "schema_meta"}
+            if not required.issubset(tables):
+                raise sqlite3.DatabaseError("backup_schema_incomplete")
+        finally:
+            probe.close()
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary = destination.with_name(destination.name + ".restore.tmp")
+        if temporary.exists():
+            temporary.unlink()
+        src = sqlite3.connect("file:" + str(source.resolve()) + "?mode=ro", uri=True)
+        dst = sqlite3.connect(str(temporary))
+        try:
+            src.backup(dst)
+            if dst.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise sqlite3.DatabaseError("restored_database_integrity_failed")
+        finally:
+            dst.close()
+            src.close()
+        os.replace(temporary, destination)
+        return {"path": str(destination), "sha256": _sha256_file(destination),
+                "bytes": destination.stat().st_size, "integrity": "ok"}
 
     def audit_log(self, space_id, actor):
-        self._space(space_id,actor)
-        return [dict(r) for r in self.db.execute("SELECT * FROM audit_events WHERE space_id=? ORDER BY timestamp",(space_id,))]
+        self._space(space_id, actor)
+        return [dict(r) for r in self.db.execute(
+            "SELECT * FROM audit_events WHERE space_id=? ORDER BY timestamp", (space_id,))]
