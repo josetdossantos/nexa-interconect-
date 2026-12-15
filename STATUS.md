@@ -66,3 +66,16 @@ Este inventário é parcial: a lista de repositórios acessíveis pela conexão 
 
 ## Critério de conclusão
 Uma funcionalidade só será classificada como implementada quando houver código versionado, teste reproduzível, resultado observado e limitações documentadas. Uma integração só será validada após teste de autorização, sucesso, falha, repetição segura, revogação e observabilidade.
+
+
+## Atualização desta revisão — 2026-12-15 (branch documental)
+
+Esta atualização está isolada na branch `docs/nexa-master-blueprint-nexira-mvp-2026-12-15`; não foi mesclada em `main`.
+
+- Criado `docs/MASTER_TECHNICAL_BLUEPRINT.md`: arquitetura central, princípios, limites, segurança, fases e estado confirmado.
+- Criado `docs/NEXIRA_MVP_SPEC.md`: especificação do MVP local-first com SQLite, proveniência, consentimento, correção versionada, revogação, exportação e exclusão.
+- Criado `docs/DELIVERY_ACCEPTANCE_MATRIX.md`: revisão técnica do Ninja Shobu e critérios de aceitação por projeto.
+- README atualizado para apontar os três documentos centrais.
+- NEXIRA: histórico anterior registra protótipo SQLite 0.1 com 8/8 testes reportados. O código-fonte não foi localizado no repositório NEXA nesta revisão; a execução não foi reproduzida e não é tratada como implementação atual.
+- Ninja Shobu: revisão estática consultou branch de recuperação, bootstrap da cena, catálogo, escalonamento, spawn director, controles touch, performance manager, testes e workflows. Foram identificadas lacunas entre cobertura headless e experiência real. Nenhum código do jogo foi alterado.
+- Nenhum merge, publicação, contratação, instalação de APK ou alteração no aparelho foi realizado.
