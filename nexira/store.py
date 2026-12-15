@@ -1,6 +1,6 @@
 """NEXIRA local-first memory store (SQLite plus cryptography for encrypted archives)."""
 from __future__ import annotations
-import hashlib, hmac, json, os, secrets, sqlite3, uuid
+import hashlib, hmac, json, os, secrets, sqlite3, tempfile, uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -322,32 +322,31 @@ class NexiraStore:
         return True
 
     def backup_encrypted_to(self, destination, key: bytes):
-        """AES-256-GCM encrypted SQLite backup. Key is never written beside the backup."""
+        """AES-256-GCM encrypted SQLite backup; plaintext staging is short-lived and mode 0600."""
         if len(key) != 32: raise ValueError("aes256_key_must_be_32_bytes")
         destination = Path(destination)
         destination.parent.mkdir(parents=True, exist_ok=True)
-        snapshot = sqlite3.connect(":memory:")
+        fd, plain_name = tempfile.mkstemp(prefix="nexira-plain-", suffix=".sqlite", dir=str(destination.parent))
+        os.close(fd)
         try:
-            self.db.backup(snapshot)
-            if snapshot.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                raise sqlite3.DatabaseError("encrypted_backup_snapshot_integrity_failed")
-            dump_lines = [line for line in snapshot.iterdump() if "memory_fts" not in line]
-            plaintext = ("\n".join(dump_lines) + "\n").encode("utf-8")
+            meta = self.backup_to(plain_name)
+            plaintext = Path(plain_name).read_bytes()
+            nonce = secrets.token_bytes(12)
+            aad = b"NEXIRA-ENC-BACKUP-v1"
+            ciphertext = AESGCM(key).encrypt(nonce, plaintext, aad)
+            temporary = destination.with_name(destination.name + ".tmp")
+            try:
+                temporary.write_bytes(aad + nonce + ciphertext)
+                os.replace(temporary, destination)
+            finally:
+                try: temporary.unlink()
+                except FileNotFoundError: pass
+            return {"path": str(destination), "sha256": _sha256_file(destination),
+                    "bytes": destination.stat().st_size, "encryption": "AES-256-GCM",
+                    "integrity": "authenticated", "plaintext_backup_sha256": meta["sha256"]}
         finally:
-            snapshot.close()
-        nonce = secrets.token_bytes(12)
-        aad = b"NEXIRA-ENC-BACKUP-v1"
-        ciphertext = AESGCM(key).encrypt(nonce, plaintext, aad)
-        temporary = destination.with_name(destination.name + ".tmp")
-        try:
-            temporary.write_bytes(aad + nonce + ciphertext)
-            os.replace(temporary, destination)
-        finally:
-            try: temporary.unlink()
+            try: os.remove(plain_name)
             except FileNotFoundError: pass
-        return {"path": str(destination), "sha256": _sha256_file(destination),
-                "bytes": destination.stat().st_size, "encryption": "AES-256-GCM",
-                "integrity": "authenticated", "plaintext_dump_sha256": hashlib.sha256(plaintext).hexdigest()}
 
     @staticmethod
     def restore_encrypted_backup(source, destination, key: bytes, expected_sha256: str):
@@ -365,34 +364,16 @@ class NexiraStore:
         plaintext = AESGCM(key).decrypt(nonce, blob[len(aad)+12:], aad)
         destination = Path(destination)
         destination.parent.mkdir(parents=True, exist_ok=True)
-        snapshot = sqlite3.connect(":memory:")
-        temporary = destination.with_name(destination.name + ".restore.tmp")
+        fd, plain_name = tempfile.mkstemp(prefix="nexira-restore-", suffix=".sqlite", dir=str(destination.parent))
         try:
-            snapshot.executescript(plaintext.decode("utf-8"))
-            snapshot.execute("CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(memory_id UNINDEXED, space_id UNINDEXED, content)")
-            snapshot.execute("""INSERT INTO memory_fts(memory_id,space_id,content)
-                SELECT DISTINCT m.id,m.space_id,m.content FROM memories m
-                JOIN consents c ON c.id=m.consent_id
-                JOIN memory_sources ms ON ms.memory_id=m.id
-                JOIN sources s ON s.id=ms.source_id
-                WHERE m.lifecycle_status='active' AND c.status='active'
-                  AND c.revoked_at IS NULL AND s.status='active'""")
-            if snapshot.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                raise sqlite3.DatabaseError("decrypted_backup_integrity_failed")
-            target = sqlite3.connect(str(temporary))
-            try:
-                snapshot.backup(target)
-                if target.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                    raise sqlite3.DatabaseError("restored_database_integrity_failed")
-            finally:
-                target.close()
-            os.replace(temporary, destination)
-            return {"path": str(destination), "sha256": _sha256_file(destination),
-                    "bytes": destination.stat().st_size, "integrity": "ok",
-                    "encryption": "AES-256-GCM", "authenticated": True}
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(plaintext)
+            plain_hash = _sha256_file(plain_name)
+            result = NexiraStore.restore_backup(plain_name, destination, plain_hash)
+            result.update({"encryption": "AES-256-GCM", "authenticated": True})
+            return result
         finally:
-            snapshot.close()
-            try: temporary.unlink()
+            try: os.remove(plain_name)
             except FileNotFoundError: pass
 
     def export_space(self, space_id, actor):
