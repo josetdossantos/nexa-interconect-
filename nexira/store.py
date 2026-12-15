@@ -387,7 +387,9 @@ class NexiraStore:
             "memory_sources": [dict(r) for r in self.db.execute("""SELECT ms.* FROM memory_sources ms
                 JOIN memories m ON m.id=ms.memory_id WHERE m.space_id=?""", (space_id,))],
             "versions": [dict(r) for r in self.db.execute("""SELECT v.* FROM memory_versions v
-                JOIN memories m ON m.id=v.memory_id WHERE m.space_id=?""", (space_id,))]
+                JOIN memories m ON m.id=v.memory_id WHERE m.space_id=?""", (space_id,))],
+            "derived_artifacts": [dict(r) for r in self.db.execute(
+                "SELECT * FROM derived_artifacts WHERE space_id=? AND status='active'", (space_id,))]
         }
         payload["manifest_sha256"] = hashlib.sha256(_canonical(payload)).hexdigest()
         return payload
@@ -436,10 +438,22 @@ class NexiraStore:
                     self.db.execute("INSERT INTO memory_versions VALUES(?,?,?,?,?,?,?)",
                         (memory_map[version["memory_id"]], version["version"], version["content"],
                          version["epistemic_status"], version["reason"], actor, version["created_at"]))
+            imported_artifacts = 0
+            for artifact in payload.get("derived_artifacts", []):
+                linked_memories = [memory_map[mid] for mid in json.loads(artifact["memory_ids"]) if mid in memory_map]
+                linked_sources = [source_map[sid] for sid in json.loads(artifact["source_ids"]) if sid in source_map]
+                if not linked_memories and not linked_sources:
+                    continue
+                self.db.execute("INSERT INTO derived_artifacts VALUES(?,?,?,?,?,?, 'active', ?,NULL)",
+                    (uid(), space, artifact["kind"], json.dumps(linked_memories),
+                     json.dumps(linked_sources), artifact["content_hash"], now()))
+                imported_artifacts += 1
             self._audit(actor, space, "import_space", space,
-                        {"memories_imported": len(memory_map), "sources_imported": len(source_map)})
+                        {"memories_imported": len(memory_map), "sources_imported": len(source_map),
+                         "derived_artifacts_imported": imported_artifacts})
         return {"space_id": space, "consent_id": consent, "memories_imported": len(memory_map),
-                "sources_imported": len(source_map), "manifest_sha256": supplied_hash}
+                "sources_imported": len(source_map), "derived_artifacts_imported": imported_artifacts,
+                "manifest_sha256": supplied_hash}
 
     def backup_to(self, destination):
         """Create a consistent SQLite online backup and verify its integrity and digest."""
