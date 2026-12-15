@@ -398,6 +398,44 @@ class NexiraStore:
         payload["manifest_sha256"] = hashlib.sha256(_canonical(payload)).hexdigest()
         return payload
 
+    def export_encrypted_to(self, space_id, actor, destination, key: bytes):
+        """Write an authenticated encrypted portable export; plaintext exists only in memory."""
+        if len(key) != 32: raise ValueError("aes256_key_must_be_32_bytes")
+        plaintext = self.export_json(space_id, actor).encode("utf-8")
+        nonce = secrets.token_bytes(12)
+        aad = b"NEXIRA-ENC-EXPORT-v1"
+        ciphertext = AESGCM(key).encrypt(nonce, plaintext, aad)
+        destination = Path(destination)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        fd, temporary_name = tempfile.mkstemp(prefix="nexira-export-", suffix=".tmp", dir=str(destination.parent))
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(aad + nonce + ciphertext)
+            os.replace(temporary_name, destination)
+        finally:
+            try: os.remove(temporary_name)
+            except FileNotFoundError: pass
+        return {"path": str(destination), "sha256": _sha256_file(destination),
+                "bytes": destination.stat().st_size, "encryption": "AES-256-GCM",
+                "integrity": "authenticated"}
+
+    def import_encrypted_space(self, source, actor, label, allowed_operations, key: bytes,
+                               expected_sha256: str, project_id=None, participant_id=None):
+        """Authenticate encrypted portable export, then validate its inner manifest and import."""
+        if len(key) != 32: raise ValueError("aes256_key_must_be_32_bytes")
+        source = Path(source)
+        actual_hash = _sha256_file(source)
+        if not expected_sha256 or not hmac.compare_digest(actual_hash, expected_sha256):
+            raise ValueError("encrypted_export_sha256_mismatch")
+        blob = source.read_bytes()
+        aad = b"NEXIRA-ENC-EXPORT-v1"
+        if not blob.startswith(aad) or len(blob) < len(aad) + 12 + 16:
+            raise ValueError("encrypted_export_format_invalid")
+        nonce = blob[len(aad):len(aad)+12]
+        plaintext = AESGCM(key).decrypt(nonce, blob[len(aad)+12:], aad)
+        return self.import_space(plaintext.decode("utf-8"), actor, label, allowed_operations,
+                                 project_id, participant_id)
+
     def export_json(self, space_id, actor):
         return json.dumps(self.export_space(space_id, actor), ensure_ascii=False, sort_keys=True, indent=2)
 
