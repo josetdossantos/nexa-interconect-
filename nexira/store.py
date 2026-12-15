@@ -317,7 +317,7 @@ class NexiraStore:
             self.db.backup(snapshot)
             if snapshot.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise sqlite3.DatabaseError("encrypted_backup_snapshot_integrity_failed")
-            plaintext = ("\\n".join(snapshot.iterdump()) + "\\n").encode("utf-8")
+            plaintext = ("\n".join(snapshot.iterdump()) + "\n").encode("utf-8")
         finally:
             snapshot.close()
         nonce = secrets.token_bytes(12)
