@@ -2,13 +2,16 @@ import tempfile, unittest
 from pathlib import Path
 from nexira.store import NexiraStore
 
+OPS=["ingest","remember","correct","read","export","delete"]
 class NexiraStoreTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
-        self.store=NexiraStore(Path(self.tmp.name)/"memory.sqlite")
+        self.root=Path(self.tmp.name)
+        self.db_path=self.root/"memory.sqlite"
+        self.store=NexiraStore(self.db_path)
         self.actor="owner-1"
         self.space=self.store.create_space(self.actor,"Projeto teste")
-        self.consent=self.store.grant_consent(self.space,self.actor,self.actor,"manual","memory",["ingest","remember","correct","read","export"])
+        self.consent=self.store.grant_consent(self.space,self.actor,self.actor,"manual","memory",OPS)
         self.source=self.store.add_source(self.space,self.actor,self.consent,"user_statement","A decisão foi documentada.")
     def tearDown(self):
         try: self.store.close()
@@ -37,13 +40,20 @@ class NexiraStoreTests(unittest.TestCase):
         self.store.remember(self.space,self.actor,self.consent,self.source,"Exportável")
         self.assertEqual(len(self.store.export_space(self.space,self.actor)["memories"]),1)
         self.assertTrue(self.store.audit_log(self.space,self.actor))
-    def test_delete_removes_content(self):
+    def test_delete_requires_consent_and_removes_content(self):
         mid=self.store.remember(self.space,self.actor,self.consent,self.source,"Apagar isto")
+        no_delete=self.store.grant_consent(self.space,self.actor,self.actor,"manual","read only",["read"])
+        self.store.db.execute("UPDATE memories SET consent_id=? WHERE id=?",(no_delete,mid))
+        self.store.db.commit()
+        with self.assertRaises(PermissionError): self.store.delete_memory(mid,self.actor)
+        self.store.db.execute("UPDATE memories SET consent_id=? WHERE id=?",(self.consent,mid))
+        self.store.db.commit()
         self.assertTrue(self.store.delete_memory(mid,self.actor))
         self.assertEqual(self.store.retrieve("Apagar",self.space,self.actor),[])
     def test_no_consent_no_ingestion(self):
         self.store.revoke_consent(self.consent,self.actor)
-        with self.assertRaises(PermissionError): self.store.add_source(self.space,self.actor,self.consent,"user_statement","bloqueado")
+        with self.assertRaises(PermissionError):
+            self.store.add_source(self.space,self.actor,self.consent,"user_statement","bloqueado")
     def test_read_scope_is_required(self):
         space=self.store.create_space(self.actor,"Somente ingestão")
         consent=self.store.grant_consent(space,self.actor,self.actor,"manual","ingest-only",["ingest","remember"])
@@ -52,8 +62,41 @@ class NexiraStoreTests(unittest.TestCase):
         self.assertEqual(self.store.retrieve("leitura",space,self.actor),[])
     def test_persistence_after_reopen(self):
         self.store.remember(self.space,self.actor,self.consent,self.source,"Persistência confirmada")
-        db_path=self.store.database; self.store.close()
-        reopened=NexiraStore(db_path)
+        self.store.close()
+        reopened=NexiraStore(self.db_path)
         try: self.assertEqual(reopened.retrieve("Persistência",self.space,self.actor)[0]["content"],"Persistência confirmada")
         finally: reopened.close()
+    def test_revoked_consent_can_be_permanently_purged(self):
+        self.store.remember(self.space,self.actor,self.consent,self.source,"Apagar definitivamente")
+        self.store.revoke_consent(self.consent,self.actor)
+        result=self.store.purge_revoked_consent(self.consent,self.actor)
+        self.assertEqual(result["memories_purged"],1)
+        self.assertEqual(result["sources_purged"],1)
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM memories WHERE consent_id=?",(self.consent,)).fetchone()[0],0)
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM sources WHERE consent_id=?",(self.consent,)).fetchone()[0],0)
+        self.assertTrue(any(e["operation"]=="purge_revoked_consent" for e in self.store.audit_log(self.space,self.actor)))
+    def test_export_import_round_trip_and_tamper_detection(self):
+        mid=self.store.remember(self.space,self.actor,self.consent,self.source,"Memória para transportar")
+        self.store.correct(mid,self.actor,"Memória corrigida para transportar","correção")
+        archive=self.store.export_json(self.space,self.actor)
+        imported=self.store.import_space(archive,self.actor,"Restaurado",OPS)
+        self.assertEqual(imported["memories_imported"],1)
+        result=self.store.retrieve("corrigida",imported["space_id"],self.actor)
+        self.assertEqual(result[0]["content"],"Memória corrigida para transportar")
+        self.assertEqual(result[0]["current_version"],2)
+        import json
+        changed=json.loads(archive); changed["memories"][0]["content"]="conteúdo adulterado"
+        with self.assertRaises(ValueError): self.store.import_space(changed,self.actor,"Adulterado",OPS)
+    def test_backup_restore_and_hash_verification(self):
+        self.store.remember(self.space,self.actor,self.consent,self.source,"Backup verificável")
+        backup=self.root/"nexira.backup.sqlite"
+        meta=self.store.backup_to(backup)
+        restored=self.root/"restored.sqlite"
+        result=NexiraStore.restore_backup(backup,restored,meta["sha256"])
+        self.assertEqual(result["integrity"],"ok")
+        copy=NexiraStore(restored)
+        try: self.assertEqual(copy.retrieve("verificável",self.space,self.actor)[0]["content"],"Backup verificável")
+        finally: copy.close()
+        with self.assertRaises(ValueError): NexiraStore.restore_backup(backup,restored,"0"*64)
+
 if __name__=="__main__": unittest.main()
