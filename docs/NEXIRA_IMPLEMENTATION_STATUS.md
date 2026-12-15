@@ -28,7 +28,7 @@ The implementation was exercised in a local Python runtime with **10 unit tests 
 - read permission is required;
 - persistence after closing and reopening the database.
 
-This is a local test result for the working source, not yet a GitHub Actions result. CI is configured for Python 3.10 and 3.12.
+GitHub Actions run **49521497040** completed successfully for Python 3.10 and 3.12. The local run and CI run both passed the same 10-test suite.
 
 ## Known gaps / not accepted yet
 - Authentication is external; actor IDs are not identity proof.
