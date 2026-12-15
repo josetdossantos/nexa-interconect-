@@ -1,4 +1,4 @@
-import json, tempfile, unittest
+import hashlib, json, tempfile, unittest
 from pathlib import Path
 from nexira.store import NexiraStore
 
@@ -77,13 +77,16 @@ class NexiraStoreTests(unittest.TestCase):
     def test_export_import_round_trip_and_tamper_detection(self):
         mid=self.store.remember(self.space,self.actor,self.consent,self.source,"Memória para transportar")
         self.store.correct(mid,self.actor,"Memória corrigida para transportar","correção")
-        self.store.register_derived_artifact(self.space,self.actor,"summary",[mid],[self.source],"b"*64)
+        self.store.register_derived_artifact(self.space,self.actor,"summary",[mid],[self.source],hashlib.sha256(b"private derived bytes").hexdigest(),payload=b"private derived bytes")
         archive=self.store.export_json(self.space,self.actor)
         imported=self.store.import_space(archive,self.actor,"Restaurado",OPS)
         self.assertEqual(imported["memories_imported"],1)
         self.assertEqual(imported["derived_artifacts_imported"],1)
+        self.assertNotIn("private derived bytes",archive)
         imported_artifact=self.store.db.execute("SELECT * FROM derived_artifacts WHERE space_id=?",(imported["space_id"],)).fetchone()
         self.assertIsNotNone(imported_artifact)
+        self.assertEqual(imported_artifact["status"],"reference_only")
+        self.assertIsNone(imported_artifact["payload"])
         self.assertNotIn(mid,json.loads(imported_artifact["memory_ids"]))
         result=self.store.retrieve("corrigida",imported["space_id"],self.actor)
         self.assertEqual(result[0]["content"],"Memória corrigida para transportar")
@@ -92,11 +95,13 @@ class NexiraStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.store.import_space(changed,self.actor,"Adulterado",OPS)
     def test_derived_artifact_is_invalidated_after_source_purge(self):
         mid=self.store.remember(self.space,self.actor,self.consent,self.source,"Base de derivação")
-        artifact=self.store.register_derived_artifact(self.space,self.actor,"summary",[mid],[self.source],"a"*64)
+        artifact=self.store.register_derived_artifact(self.space,self.actor,"summary",[mid],[self.source],hashlib.sha256(b"derived private").hexdigest(),payload=b"derived private")
         self.store.revoke_consent(self.consent,self.actor)
         self.store.purge_revoked_consent(self.consent,self.actor)
         pending=self.store.list_invalidated_artifacts(self.space,self.actor)
         self.assertEqual([item["id"] for item in pending],[artifact])
+        stored=self.store.db.execute("SELECT payload FROM derived_artifacts WHERE id=?",(artifact,)).fetchone()
+        self.assertIsNone(stored["payload"])
         self.assertTrue(self.store.purge_invalidated_artifact_record(artifact,self.actor))
         self.assertEqual(self.store.list_invalidated_artifacts(self.space,self.actor),[])
     def test_encrypted_backup_round_trip_and_wrong_key(self):
