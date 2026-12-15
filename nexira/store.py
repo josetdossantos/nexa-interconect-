@@ -267,7 +267,7 @@ class NexiraStore:
             artifacts = self.db.execute("SELECT id,memory_ids FROM derived_artifacts WHERE space_id=? AND status='active'", (row["space_id"],)).fetchall()
             for artifact in artifacts:
                 if memory_id in json.loads(artifact["memory_ids"]):
-                    self.db.execute("UPDATE derived_artifacts SET status='invalidated',invalidated_at=? WHERE id=?", (now(), artifact["id"]))
+                    self.db.execute("UPDATE derived_artifacts SET status='invalidated',invalidated_at=?,payload=NULL WHERE id=?", (now(), artifact["id"]))
             self.db.execute("DELETE FROM memory_sources WHERE memory_id=?", (memory_id,))
             self.db.execute("DELETE FROM memory_versions WHERE memory_id=?", (memory_id,))
             self.db.execute("DELETE FROM memories WHERE id=?", (memory_id,))
