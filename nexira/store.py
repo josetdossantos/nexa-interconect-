@@ -1,6 +1,6 @@
-"""NEXIRA local-first memory store (SQLite, Python standard library only)."""
+"""NEXIRA local-first memory store (SQLite plus cryptography for encrypted archives)."""
 from __future__ import annotations
-import hashlib, hmac, json, os, secrets, sqlite3, tempfile, uuid
+import hashlib, hmac, json, os, secrets, sqlite3, uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -312,23 +312,27 @@ class NexiraStore:
         if len(key) != 32: raise ValueError("aes256_key_must_be_32_bytes")
         destination = Path(destination)
         destination.parent.mkdir(parents=True, exist_ok=True)
-        fd, plain_name = tempfile.mkstemp(prefix="nexira-plain-", suffix=".sqlite", dir=str(destination.parent))
-        os.close(fd)
+        snapshot = sqlite3.connect(":memory:")
         try:
-            meta = self.backup_to(plain_name)
-            plaintext = Path(plain_name).read_bytes()
-            nonce = secrets.token_bytes(12)
-            aad = b"NEXIRA-ENC-BACKUP-v1"
-            ciphertext = AESGCM(key).encrypt(nonce, plaintext, aad)
-            temporary = destination.with_name(destination.name + ".tmp")
+            self.db.backup(snapshot)
+            if snapshot.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise sqlite3.DatabaseError("encrypted_backup_snapshot_integrity_failed")
+            plaintext = ("\\n".join(snapshot.iterdump()) + "\\n").encode("utf-8")
+        finally:
+            snapshot.close()
+        nonce = secrets.token_bytes(12)
+        aad = b"NEXIRA-ENC-BACKUP-v1"
+        ciphertext = AESGCM(key).encrypt(nonce, plaintext, aad)
+        temporary = destination.with_name(destination.name + ".tmp")
+        try:
             temporary.write_bytes(aad + nonce + ciphertext)
             os.replace(temporary, destination)
-            return {"path": str(destination), "sha256": _sha256_file(destination),
-                    "bytes": destination.stat().st_size, "encryption": "AES-256-GCM",
-                    "integrity": "authenticated", "plaintext_backup_sha256": meta["sha256"]}
         finally:
-            try: os.remove(plain_name)
+            try: temporary.unlink()
             except FileNotFoundError: pass
+        return {"path": str(destination), "sha256": _sha256_file(destination),
+                "bytes": destination.stat().st_size, "encryption": "AES-256-GCM",
+                "integrity": "authenticated", "plaintext_dump_sha256": hashlib.sha256(plaintext).hexdigest()}
 
     @staticmethod
     def restore_encrypted_backup(source, destination, key: bytes, expected_sha256: str):
@@ -346,15 +350,26 @@ class NexiraStore:
         plaintext = AESGCM(key).decrypt(nonce, blob[len(aad)+12:], aad)
         destination = Path(destination)
         destination.parent.mkdir(parents=True, exist_ok=True)
-        fd, plain_name = tempfile.mkstemp(prefix="nexira-restore-", suffix=".sqlite", dir=str(destination.parent))
+        snapshot = sqlite3.connect(":memory:")
+        temporary = destination.with_name(destination.name + ".restore.tmp")
         try:
-            with os.fdopen(fd, "wb") as stream: stream.write(plaintext)
-            plain_hash = _sha256_file(plain_name)
-            result = NexiraStore.restore_backup(plain_name, destination, plain_hash)
-            result.update({"encryption": "AES-256-GCM", "authenticated": True})
-            return result
+            snapshot.executescript(plaintext.decode("utf-8"))
+            if snapshot.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise sqlite3.DatabaseError("decrypted_backup_integrity_failed")
+            target = sqlite3.connect(str(temporary))
+            try:
+                snapshot.backup(target)
+                if target.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    raise sqlite3.DatabaseError("restored_database_integrity_failed")
+            finally:
+                target.close()
+            os.replace(temporary, destination)
+            return {"path": str(destination), "sha256": _sha256_file(destination),
+                    "bytes": destination.stat().st_size, "integrity": "ok",
+                    "encryption": "AES-256-GCM", "authenticated": True}
         finally:
-            try: os.remove(plain_name)
+            snapshot.close()
+            try: temporary.unlink()
             except FileNotFoundError: pass
 
     def export_space(self, space_id, actor):
