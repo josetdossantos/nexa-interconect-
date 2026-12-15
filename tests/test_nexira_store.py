@@ -1,4 +1,4 @@
-import tempfile, unittest
+import json, tempfile, unittest
 from pathlib import Path
 from nexira.store import NexiraStore
 
@@ -88,7 +88,6 @@ class NexiraStoreTests(unittest.TestCase):
         result=self.store.retrieve("corrigida",imported["space_id"],self.actor)
         self.assertEqual(result[0]["content"],"Memória corrigida para transportar")
         self.assertEqual(result[0]["current_version"],2)
-        import json
         changed=json.loads(archive); changed["memories"][0]["content"]="conteúdo adulterado"
         with self.assertRaises(ValueError): self.store.import_space(changed,self.actor,"Adulterado",OPS)
     def test_derived_artifact_is_invalidated_after_source_purge(self):
