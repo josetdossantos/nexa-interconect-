@@ -34,6 +34,7 @@ class NexiraStore:
         self.db = sqlite3.connect(self.database)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys=ON")
+        self.db.execute("PRAGMA secure_delete=ON")
         self.db.execute("PRAGMA journal_mode=WAL")
         self._migrate()
 
@@ -83,9 +84,12 @@ class NexiraStore:
         CREATE TABLE IF NOT EXISTS derived_artifacts(
           id TEXT PRIMARY KEY, space_id TEXT NOT NULL REFERENCES memory_spaces(id),
           kind TEXT NOT NULL, memory_ids TEXT NOT NULL, source_ids TEXT NOT NULL,
-          content_hash TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active',
+          content_hash TEXT NOT NULL, payload BLOB, status TEXT NOT NULL DEFAULT 'active',
           created_at TEXT NOT NULL, invalidated_at TEXT);
         """)
+        columns = {row[1] for row in self.db.execute("PRAGMA table_info(derived_artifacts)")}
+        if "payload" not in columns:
+            self.db.execute("ALTER TABLE derived_artifacts ADD COLUMN payload BLOB")
         self.db.commit()
 
     def _space(self, space_id, actor):
@@ -244,11 +248,12 @@ class NexiraStore:
                 linked_memories = set(json.loads(artifact["memory_ids"]))
                 linked_sources = set(json.loads(artifact["source_ids"]))
                 if linked_memories.intersection(memory_set) or linked_sources.intersection(source_set):
-                    self.db.execute("UPDATE derived_artifacts SET status='invalidated',invalidated_at=? WHERE id=?", (now(), artifact["id"]))
+                    self.db.execute("UPDATE derived_artifacts SET status='invalidated',invalidated_at=?,payload=NULL WHERE id=?", (now(), artifact["id"]))
             self.db.execute("DELETE FROM memories WHERE consent_id=?", (consent_id,))
             self.db.execute("DELETE FROM sources WHERE consent_id=?", (consent_id,))
             self._audit(actor, space_id, "purge_revoked_consent", consent_id,
                         {"memories_purged": len(memory_ids), "sources_purged": len(source_ids)})
+        self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         return {"memories_purged": len(memory_ids), "sources_purged": len(source_ids), "audit_retained": True}
 
     def delete_memory(self, memory_id, actor):
@@ -267,6 +272,7 @@ class NexiraStore:
             self.db.execute("DELETE FROM memory_versions WHERE memory_id=?", (memory_id,))
             self.db.execute("DELETE FROM memories WHERE id=?", (memory_id,))
             self._audit(actor, row["space_id"], "delete_memory", memory_id)
+        self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         return True
 
     @staticmethod
@@ -274,11 +280,19 @@ class NexiraStore:
         """Generate a 256-bit key. The caller must store it separately and securely."""
         return AESGCM.generate_key(bit_length=256)
 
-    def register_derived_artifact(self, space_id, actor, kind, memory_ids, source_ids, content_hash):
+    def register_derived_artifact(self, space_id, actor, kind, memory_ids, source_ids, content_hash, payload=None):
         self._space(space_id, actor)
         memory_ids, source_ids = sorted(set(memory_ids)), sorted(set(source_ids))
-        if not kind.strip() or not content_hash or not (memory_ids or source_ids):
+        if not kind.strip() or not (memory_ids or source_ids):
             raise ValueError("artifact_lineage_required")
+        if payload is not None:
+            payload = bytes(payload)
+            actual_content_hash = hashlib.sha256(payload).hexdigest()
+            if content_hash and not hmac.compare_digest(actual_content_hash, content_hash):
+                raise ValueError("artifact_payload_hash_mismatch")
+            content_hash = actual_content_hash
+        if not content_hash:
+            raise ValueError("artifact_content_hash_required")
         for mid in memory_ids:
             row = self.db.execute("SELECT 1 FROM memories WHERE id=? AND space_id=? AND lifecycle_status='active'", (mid, space_id)).fetchone()
             if not row: raise ValueError("artifact_memory_lineage_invalid")
@@ -287,8 +301,8 @@ class NexiraStore:
             if not row: raise ValueError("artifact_source_lineage_invalid")
         artifact_id = uid()
         with self._tx():
-            self.db.execute("INSERT INTO derived_artifacts VALUES(?,?,?,?,?,?, 'active', ?,NULL)",
-                (artifact_id, space_id, kind, json.dumps(memory_ids), json.dumps(source_ids), content_hash, now()))
+            self.db.execute("INSERT INTO derived_artifacts(id,space_id,kind,memory_ids,source_ids,content_hash,payload,status,created_at,invalidated_at) VALUES(?,?,?,?,?,?,?,'active',?,NULL)",
+                (artifact_id, space_id, kind, json.dumps(memory_ids), json.dumps(source_ids), content_hash, payload, now()))
             self._audit(actor, space_id, "register_derived_artifact", artifact_id, {"kind": kind})
         return artifact_id
 
@@ -389,7 +403,7 @@ class NexiraStore:
             "versions": [dict(r) for r in self.db.execute("""SELECT v.* FROM memory_versions v
                 JOIN memories m ON m.id=v.memory_id WHERE m.space_id=?""", (space_id,))],
             "derived_artifacts": [dict(r) for r in self.db.execute(
-                "SELECT * FROM derived_artifacts WHERE space_id=? AND status='active'", (space_id,))]
+                "SELECT id,space_id,kind,memory_ids,source_ids,content_hash,status,created_at,invalidated_at FROM derived_artifacts WHERE space_id=? AND status='active'", (space_id,))]
         }
         payload["manifest_sha256"] = hashlib.sha256(_canonical(payload)).hexdigest()
         return payload
@@ -444,7 +458,7 @@ class NexiraStore:
                 linked_sources = [source_map[sid] for sid in json.loads(artifact["source_ids"]) if sid in source_map]
                 if not linked_memories and not linked_sources:
                     continue
-                self.db.execute("INSERT INTO derived_artifacts VALUES(?,?,?,?,?,?, 'active', ?,NULL)",
+                self.db.execute("INSERT INTO derived_artifacts(id,space_id,kind,memory_ids,source_ids,content_hash,payload,status,created_at,invalidated_at) VALUES(?,?,?,?,?,?,NULL,'reference_only',?,NULL)",
                     (uid(), space, artifact["kind"], json.dumps(linked_memories),
                      json.dumps(linked_sources), artifact["content_hash"], now()))
                 imported_artifacts += 1
