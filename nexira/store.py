@@ -307,11 +307,6 @@ class NexiraStore:
             self._audit(actor, row["space_id"], "purge_derived_artifact_record", artifact_id)
         return True
 
-    @staticmethod
-    def generate_backup_key() -> bytes:
-        """Generate a 256-bit key. The caller must store it separately and securely."""
-        return AESGCM.generate_key(bit_length=256)
-
     def backup_encrypted_to(self, destination, key: bytes):
         """AES-256-GCM encrypted SQLite backup. Key is never written beside the backup."""
         if len(key) != 32: raise ValueError("aes256_key_must_be_32_bytes")
