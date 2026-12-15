@@ -337,14 +337,14 @@ class NexiraStore:
                 "bytes": destination.stat().st_size, "integrity": "ok"}
 
     @staticmethod
-    def restore_backup(source, destination, expected_sha256=None):
+    def restore_backup(source, destination, expected_sha256):
         """Verify a backup before atomically installing it at the destination path."""
         source = Path(source)
         destination = Path(destination)
         if not source.is_file():
             raise FileNotFoundError("backup_not_found")
         actual_hash = _sha256_file(source)
-        if expected_sha256 and not hmac.compare_digest(actual_hash, expected_sha256):
+        if not expected_sha256 or not hmac.compare_digest(actual_hash, expected_sha256):
             raise ValueError("backup_sha256_mismatch")
         probe = sqlite3.connect("file:" + str(source.resolve()) + "?mode=ro", uri=True)
         try:
