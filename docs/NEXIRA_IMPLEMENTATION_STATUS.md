@@ -17,7 +17,7 @@
 - Random 256-bit backup key generation; caller-managed key storage.
 
 ## Validation
-The expanded suite contains 16 tests, including provenance, epistemic separation, isolation, correction, consent/revocation, deletion scope, purge, derived-payload invalidation, export/import/tamper detection, encrypted backup round-trip, wrong-key/tamper rejection, and restore integrity. Fresh CI must be run against the latest branch head before acceptance.
+The expanded suite contains 16 tests, including provenance, epistemic separation, isolation, correction, consent/revocation, deletion scope, purge, derived-payload invalidation, export/import/tamper detection, encrypted backup round-trip, wrong-key/tamper rejection, and restore integrity. GitHub Actions run **49525894780** passed: **16/16 tests on Python 3.10 and 16/16 on Python 3.12**. NEXA Core CI run **49525894761** also passed.
 
 ## Known gaps / not accepted yet
 - The SQLite database itself remains unencrypted at rest. Encrypted-backup staging uses a transient plaintext file, so physical remnants on flash cannot be ruled out.
