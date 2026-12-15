@@ -1,4 +1,5 @@
 import hashlib, json, tempfile, unittest
+from unittest.mock import patch
 from pathlib import Path
 from nexira.store import NexiraStore
 
@@ -140,6 +141,59 @@ class NexiraStoreTests(unittest.TestCase):
         raw=bytearray(archive.read_bytes()); raw[-1] ^= 1; archive.write_bytes(raw)
         with self.assertRaises(ValueError):
             NexiraStore.restore_encrypted_backup(archive,self.root/"tampered.sqlite",key,meta["sha256"])
+
+    def test_backup_interruption_preserves_previous_archive_and_cleans_plaintext(self):
+        key=NexiraStore.generate_backup_key()
+        archive=self.root/"stable-backup.nxenc"
+        archive.write_bytes(b"previous-good-archive")
+        with patch.object(self.store,"backup_to",side_effect=RuntimeError("simulated_power_loss")):
+            with self.assertRaises(RuntimeError):
+                self.store.backup_encrypted_to(archive,key)
+        self.assertEqual(archive.read_bytes(),b"previous-good-archive")
+        self.assertEqual(list(self.root.glob("nexira-plain-*")),[])
+        self.assertEqual(list(self.root.glob("stable-backup.nxenc.tmp")),[])
+
+    def test_restore_rejects_incomplete_sqlite_without_touching_destination(self):
+        damaged=self.root/"incomplete.sqlite"
+        damaged.write_bytes(b"not-a-complete-sqlite-backup")
+        expected=hashlib.sha256(damaged.read_bytes()).hexdigest()
+        destination=self.root/"production.sqlite"
+        destination.write_bytes(b"known-good-destination")
+        with self.assertRaises(Exception):
+            NexiraStore.restore_backup(damaged,destination,expected)
+        self.assertEqual(destination.read_bytes(),b"known-good-destination")
+        self.assertEqual(list(self.root.glob("production.sqlite.restore-*")),[])
+
+    def test_encrypted_restore_authentication_failure_preserves_destination(self):
+        key=NexiraStore.generate_backup_key()
+        archive=self.root/"auth-failure.nxenc"
+        meta=self.store.backup_encrypted_to(archive,key)
+        raw=bytearray(archive.read_bytes())
+        raw[-1] ^= 0x40
+        archive.write_bytes(raw)
+        expected=hashlib.sha256(archive.read_bytes()).hexdigest()
+        destination=self.root/"must-survive.sqlite"
+        destination.write_bytes(b"known-good-destination")
+        with self.assertRaises(Exception):
+            NexiraStore.restore_encrypted_backup(archive,destination,key,expected)
+        self.assertEqual(destination.read_bytes(),b"known-good-destination")
+        self.assertEqual(list(self.root.glob("nexira-restore-*")),[])
+
+    def test_restore_backup_reopens_with_fts_and_foreign_keys(self):
+        mid=self.store.remember(self.space,self.actor,self.consent,self.source,"Restaurar índice e relações")
+        backup=self.root/"verified.sqlite"
+        meta=self.store.backup_to(backup)
+        destination=self.root/"reopened.sqlite"
+        result=NexiraStore.restore_backup(backup,destination,meta["sha256"])
+        self.assertEqual(result["foreign_keys"],"ok")
+        self.assertEqual(result["schema"],"complete")
+        copy=NexiraStore(destination)
+        try:
+            restored=copy.retrieve("relações",self.space,self.actor)
+            self.assertEqual(restored[0]["id"],mid)
+            self.assertEqual(copy.db.execute("PRAGMA foreign_key_check").fetchall(),[])
+        finally:
+            copy.close()
 
     def test_backup_restore_and_hash_verification(self):
         self.store.remember(self.space,self.actor,self.consent,self.source,"Backup verificável")
