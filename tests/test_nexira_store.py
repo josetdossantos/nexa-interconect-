@@ -41,13 +41,12 @@ class NexiraStoreTests(unittest.TestCase):
         self.assertEqual(len(self.store.export_space(self.space,self.actor)["memories"]),1)
         self.assertTrue(self.store.audit_log(self.space,self.actor))
     def test_delete_requires_consent_and_removes_content(self):
+        restricted_space=self.store.create_space(self.actor,"Sem permissão de exclusão")
+        restricted_consent=self.store.grant_consent(restricted_space,self.actor,self.actor,"manual","read only",["ingest","remember","read"])
+        restricted_source=self.store.add_source(restricted_space,self.actor,restricted_consent,"user_statement","não apagar")
+        restricted_memory=self.store.remember(restricted_space,self.actor,restricted_consent,restricted_source,"Memória protegida")
+        with self.assertRaises(PermissionError): self.store.delete_memory(restricted_memory,self.actor)
         mid=self.store.remember(self.space,self.actor,self.consent,self.source,"Apagar isto")
-        no_delete=self.store.grant_consent(self.space,self.actor,self.actor,"manual","read only",["read"])
-        self.store.db.execute("UPDATE memories SET consent_id=? WHERE id=?",(no_delete,mid))
-        self.store.db.commit()
-        with self.assertRaises(PermissionError): self.store.delete_memory(mid,self.actor)
-        self.store.db.execute("UPDATE memories SET consent_id=? WHERE id=?",(self.consent,mid))
-        self.store.db.commit()
         self.assertTrue(self.store.delete_memory(mid,self.actor))
         self.assertEqual(self.store.retrieve("Apagar",self.space,self.actor),[])
     def test_no_consent_no_ingestion(self):
