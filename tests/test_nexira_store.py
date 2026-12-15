@@ -86,6 +86,38 @@ class NexiraStoreTests(unittest.TestCase):
         import json
         changed=json.loads(archive); changed["memories"][0]["content"]="conteúdo adulterado"
         with self.assertRaises(ValueError): self.store.import_space(changed,self.actor,"Adulterado",OPS)
+    def test_derived_artifact_is_invalidated_after_source_purge(self):
+        mid=self.store.remember(self.space,self.actor,self.consent,self.source,"Base de derivação")
+        artifact=self.store.register_derived_artifact(self.space,self.actor,"summary",[mid],[self.source],"a"*64)
+        self.store.revoke_consent(self.consent,self.actor)
+        self.store.purge_revoked_consent(self.consent,self.actor)
+        pending=self.store.list_invalidated_artifacts(self.space,self.actor)
+        self.assertEqual([item["id"] for item in pending],[artifact])
+        self.assertTrue(self.store.purge_invalidated_artifact_record(artifact,self.actor))
+        self.assertEqual(self.store.list_invalidated_artifacts(self.space,self.actor),[])
+    def test_encrypted_backup_round_trip_and_wrong_key(self):
+        self.store.remember(self.space,self.actor,self.consent,self.source,"Conteúdo protegido por AES")
+        key=NexiraStore.generate_backup_key()
+        archive=self.root/"memory.nxenc"
+        meta=self.store.backup_encrypted_to(archive,key)
+        self.assertEqual(meta["encryption"],"AES-256-GCM")
+        self.assertNotIn(b"SQLite format 3",archive.read_bytes())
+        restored=self.root/"encrypted-restored.sqlite"
+        result=NexiraStore.restore_encrypted_backup(archive,restored,key,meta["sha256"])
+        self.assertTrue(result["authenticated"])
+        copy=NexiraStore(restored)
+        try: self.assertEqual(copy.retrieve("AES",self.space,self.actor)[0]["content"],"Conteúdo protegido por AES")
+        finally: copy.close()
+        with self.assertRaises(Exception):
+            NexiraStore.restore_encrypted_backup(archive,self.root/"wrong-key.sqlite",b"x"*32,meta["sha256"])
+    def test_encrypted_backup_tamper_is_rejected(self):
+        key=NexiraStore.generate_backup_key()
+        archive=self.root/"tamper.nxenc"
+        meta=self.store.backup_encrypted_to(archive,key)
+        raw=bytearray(archive.read_bytes()); raw[-1] ^= 1; archive.write_bytes(raw)
+        with self.assertRaises(ValueError):
+            NexiraStore.restore_encrypted_backup(archive,self.root/"tampered.sqlite",key,meta["sha256"])
+
     def test_backup_restore_and_hash_verification(self):
         self.store.remember(self.space,self.actor,self.consent,self.source,"Backup verificável")
         backup=self.root/"nexira.backup.sqlite"
