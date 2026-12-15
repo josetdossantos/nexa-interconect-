@@ -344,7 +344,7 @@ class NexiraStore:
         if not source.is_file():
             raise FileNotFoundError("backup_not_found")
         actual_hash = _sha256_file(source)
-        if expected_sha256 and not hashlib.compare_digest(actual_hash, expected_sha256):
+        if expected_sha256 and not hmac.compare_digest(actual_hash, expected_sha256):
             raise ValueError("backup_sha256_mismatch")
         probe = sqlite3.connect("file:" + str(source.resolve()) + "?mode=ro", uri=True)
         try:
