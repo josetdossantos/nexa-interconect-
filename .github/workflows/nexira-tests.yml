@@ -2,7 +2,7 @@ name: NEXIRA local SQLite tests
 
 on:
   push:
-    branches: ["feature/nexira-**"]
+    branches: ["feature/**"]
   pull_request:
     branches: [main]
   workflow_dispatch:
