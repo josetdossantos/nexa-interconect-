@@ -1,9 +1,10 @@
 """NEXIRA local-first memory store (SQLite, Python standard library only)."""
 from __future__ import annotations
-import hashlib, hmac, json, os, sqlite3, uuid
+import hashlib, hmac, json, os, secrets, sqlite3, tempfile, uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 EPISTEMIC = {"reported", "documented", "verified", "inferred", "hypothetical", "opinion"}
 SOURCE_TYPES = {"user_statement", "document", "connector", "assistant_generated", "imported_record"}
@@ -79,6 +80,11 @@ class NexiraStore:
           operation TEXT NOT NULL, target_id TEXT, timestamp TEXT NOT NULL,
           result TEXT NOT NULL, metadata_minimized TEXT NOT NULL);
         CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(memory_id UNINDEXED, space_id UNINDEXED, content);
+        CREATE TABLE IF NOT EXISTS derived_artifacts(
+          id TEXT PRIMARY KEY, space_id TEXT NOT NULL REFERENCES memory_spaces(id),
+          kind TEXT NOT NULL, memory_ids TEXT NOT NULL, source_ids TEXT NOT NULL,
+          content_hash TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active',
+          created_at TEXT NOT NULL, invalidated_at TEXT);
         """)
         self.db.commit()
 
@@ -232,6 +238,13 @@ class NexiraStore:
                 self.db.execute("DELETE FROM memory_fts WHERE memory_id=?", (mid,))
                 self.db.execute("DELETE FROM memory_sources WHERE memory_id=?", (mid,))
                 self.db.execute("DELETE FROM memory_versions WHERE memory_id=?", (mid,))
+            memory_set, source_set = set(memory_ids), set(source_ids)
+            artifacts = self.db.execute("SELECT id,memory_ids,source_ids FROM derived_artifacts WHERE space_id=? AND status='active'", (space_id,)).fetchall()
+            for artifact in artifacts:
+                linked_memories = set(json.loads(artifact["memory_ids"]))
+                linked_sources = set(json.loads(artifact["source_ids"]))
+                if linked_memories.intersection(memory_set) or linked_sources.intersection(source_set):
+                    self.db.execute("UPDATE derived_artifacts SET status='invalidated',invalidated_at=? WHERE id=?", (now(), artifact["id"]))
             self.db.execute("DELETE FROM memories WHERE consent_id=?", (consent_id,))
             self.db.execute("DELETE FROM sources WHERE consent_id=?", (consent_id,))
             self._audit(actor, space_id, "purge_revoked_consent", consent_id,
@@ -246,11 +259,108 @@ class NexiraStore:
         self._valid_consent(row["consent_id"], row["space_id"], actor, "delete")
         with self._tx():
             self.db.execute("DELETE FROM memory_fts WHERE memory_id=?", (memory_id,))
+            artifacts = self.db.execute("SELECT id,memory_ids FROM derived_artifacts WHERE space_id=? AND status='active'", (row["space_id"],)).fetchall()
+            for artifact in artifacts:
+                if memory_id in json.loads(artifact["memory_ids"]):
+                    self.db.execute("UPDATE derived_artifacts SET status='invalidated',invalidated_at=? WHERE id=?", (now(), artifact["id"]))
             self.db.execute("DELETE FROM memory_sources WHERE memory_id=?", (memory_id,))
             self.db.execute("DELETE FROM memory_versions WHERE memory_id=?", (memory_id,))
             self.db.execute("DELETE FROM memories WHERE id=?", (memory_id,))
             self._audit(actor, row["space_id"], "delete_memory", memory_id)
         return True
+
+    @staticmethod
+    def generate_backup_key() -> bytes:
+        """Generate a 256-bit key. The caller must store it separately and securely."""
+        return AESGCM.generate_key(bit_length=256)
+
+    def register_derived_artifact(self, space_id, actor, kind, memory_ids, source_ids, content_hash):
+        self._space(space_id, actor)
+        memory_ids, source_ids = sorted(set(memory_ids)), sorted(set(source_ids))
+        if not kind.strip() or not content_hash or not (memory_ids or source_ids):
+            raise ValueError("artifact_lineage_required")
+        for mid in memory_ids:
+            row = self.db.execute("SELECT 1 FROM memories WHERE id=? AND space_id=? AND lifecycle_status='active'", (mid, space_id)).fetchone()
+            if not row: raise ValueError("artifact_memory_lineage_invalid")
+        for sid in source_ids:
+            row = self.db.execute("SELECT 1 FROM sources WHERE id=? AND space_id=? AND status='active'", (sid, space_id)).fetchone()
+            if not row: raise ValueError("artifact_source_lineage_invalid")
+        artifact_id = uid()
+        with self._tx():
+            self.db.execute("INSERT INTO derived_artifacts VALUES(?,?,?,?,?,?, 'active', ?,NULL)",
+                (artifact_id, space_id, kind, json.dumps(memory_ids), json.dumps(source_ids), content_hash, now()))
+            self._audit(actor, space_id, "register_derived_artifact", artifact_id, {"kind": kind})
+        return artifact_id
+
+    def list_invalidated_artifacts(self, space_id, actor):
+        self._space(space_id, actor)
+        return [dict(r) for r in self.db.execute(
+            "SELECT id,kind,memory_ids,source_ids,content_hash,status,created_at,invalidated_at FROM derived_artifacts WHERE space_id=? AND status='invalidated' ORDER BY invalidated_at",
+            (space_id,))]
+
+    def purge_invalidated_artifact_record(self, artifact_id, actor):
+        row = self.db.execute("SELECT * FROM derived_artifacts WHERE id=? AND status='invalidated'", (artifact_id,)).fetchone()
+        if not row: return False
+        self._space(row["space_id"], actor)
+        with self._tx():
+            self.db.execute("DELETE FROM derived_artifacts WHERE id=?", (artifact_id,))
+            self._audit(actor, row["space_id"], "purge_derived_artifact_record", artifact_id)
+        return True
+
+    @staticmethod
+    def generate_backup_key() -> bytes:
+        """Generate a 256-bit key. The caller must store it separately and securely."""
+        return AESGCM.generate_key(bit_length=256)
+
+    def backup_encrypted_to(self, destination, key: bytes):
+        """AES-256-GCM encrypted SQLite backup. Key is never written beside the backup."""
+        if len(key) != 32: raise ValueError("aes256_key_must_be_32_bytes")
+        destination = Path(destination)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        fd, plain_name = tempfile.mkstemp(prefix="nexira-plain-", suffix=".sqlite", dir=str(destination.parent))
+        os.close(fd)
+        try:
+            meta = self.backup_to(plain_name)
+            plaintext = Path(plain_name).read_bytes()
+            nonce = secrets.token_bytes(12)
+            aad = b"NEXIRA-ENC-BACKUP-v1"
+            ciphertext = AESGCM(key).encrypt(nonce, plaintext, aad)
+            temporary = destination.with_name(destination.name + ".tmp")
+            temporary.write_bytes(aad + nonce + ciphertext)
+            os.replace(temporary, destination)
+            return {"path": str(destination), "sha256": _sha256_file(destination),
+                    "bytes": destination.stat().st_size, "encryption": "AES-256-GCM",
+                    "integrity": "authenticated", "plaintext_backup_sha256": meta["sha256"]}
+        finally:
+            try: os.remove(plain_name)
+            except FileNotFoundError: pass
+
+    @staticmethod
+    def restore_encrypted_backup(source, destination, key: bytes, expected_sha256: str):
+        """Authenticate encrypted archive, then verify and atomically restore SQLite."""
+        if len(key) != 32: raise ValueError("aes256_key_must_be_32_bytes")
+        source = Path(source)
+        actual_hash = _sha256_file(source)
+        if not expected_sha256 or not hmac.compare_digest(actual_hash, expected_sha256):
+            raise ValueError("encrypted_backup_sha256_mismatch")
+        blob = source.read_bytes()
+        aad = b"NEXIRA-ENC-BACKUP-v1"
+        if not blob.startswith(aad) or len(blob) < len(aad) + 12 + 16:
+            raise ValueError("encrypted_backup_format_invalid")
+        nonce = blob[len(aad):len(aad)+12]
+        plaintext = AESGCM(key).decrypt(nonce, blob[len(aad)+12:], aad)
+        destination = Path(destination)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        fd, plain_name = tempfile.mkstemp(prefix="nexira-restore-", suffix=".sqlite", dir=str(destination.parent))
+        try:
+            with os.fdopen(fd, "wb") as stream: stream.write(plaintext)
+            plain_hash = _sha256_file(plain_name)
+            result = NexiraStore.restore_backup(plain_name, destination, plain_hash)
+            result.update({"encryption": "AES-256-GCM", "authenticated": True})
+            return result
+        finally:
+            try: os.remove(plain_name)
+            except FileNotFoundError: pass
 
     def export_space(self, space_id, actor):
         self._space(space_id, actor)
