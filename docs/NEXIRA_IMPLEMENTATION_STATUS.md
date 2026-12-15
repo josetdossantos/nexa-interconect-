@@ -18,7 +18,7 @@
 - SQLite online backup, SHA-256 digest, `PRAGMA integrity_check`, and atomic restore.
 
 ## Test evidence
-The expanded suite now contains 13 tests covering provenance, epistemic separation, space isolation, versioned correction, revocation, scoped deletion, purge, export/import integrity and tamper rejection, backup/restore, persistence, and audit. GitHub Actions is configured for Python 3.10 and 3.12; the latest run must complete successfully before this version is accepted.
+The expanded suite now contains 13 tests covering provenance, epistemic separation, space isolation, versioned correction, revocation, scoped deletion, purge, export/import integrity and tamper rejection, backup/restore, persistence, and audit. GitHub Actions run **49522729595** completed successfully: **13/13 tests passed on Python 3.10 and 13/13 on Python 3.12**. The existing NEXA Core CI also passed in run **49522729474**.
 
 ## Known gaps / not accepted yet
 - Actor IDs are not authentication.
