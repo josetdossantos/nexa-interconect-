@@ -1,32 +1,31 @@
 # NEXIRA local implementation status
 
-**Version:** 0.2.0-alpha  
+**Version:** 0.3.0-alpha  
 **Branch:** `feature/nexira-local-sqlite-mvp-0.1`  
-**State:** extended prototype; not production-ready.
+**State:** extended local prototype; not production-ready.
 
 ## Implemented
-- SQLite schema v1, local spaces and owner checks.
-- Explicit consent grants, expiry checks and revocation.
-- Source records with SHA-256 content hashes.
-- Memory creation with source links and epistemic classification.
-- FTS retrieval with read-scope enforcement.
-- Versioned corrections and audit events.
-- Revocation blocks retrieval and removes indexed text.
-- Permanent purge of revoked-consent memory rows, versions, source rows and links, retaining a minimal audit/consent tombstone.
-- Individual memory deletion requires explicit `delete` consent.
-- JSON export with SHA-256 manifest and integrity-checked re-import into a new space with fresh consent and remapped IDs.
-- SQLite online backup, SHA-256 digest, `PRAGMA integrity_check`, and atomic restore.
+- SQLite spaces, owner checks, explicit consent, expiry, revocation and audit trail.
+- Source hashes, provenance links, epistemic labels, scoped retrieval and versioned corrections.
+- Revocation blocks retrieval and removes FTS entries.
+- Permanent purge removes memories, versions, source rows and links; SQLite secure-delete is enabled and WAL is checkpointed/truncated.
+- Managed derived artifacts retain memory/source lineage. Deleting a memory or purging its consent invalidates linked artifacts and clears stored payload bytes. Invalidated registry records can then be purged.
+- JSON export includes derivative lineage metadata but not derivative payloads. Re-import remaps IDs and marks derivative records `reference_only`, requiring regeneration.
+- JSON manifest SHA-256, tamper-checked import, fresh consent and preserved version/provenance links.
+- AES-256-GCM encrypted backup of an in-memory SQLite snapshot; no plaintext backup file is written.
+- Encrypted restore checks expected archive SHA-256, authenticates AES-GCM, validates SQLite integrity and atomically installs the restored database.
+- Random 256-bit backup key generation; caller-managed key storage.
 
-## Test evidence
-The expanded suite now contains 13 tests covering provenance, epistemic separation, space isolation, versioned correction, revocation, scoped deletion, purge, export/import integrity and tamper rejection, backup/restore, persistence, and audit. GitHub Actions run **49522729595** completed successfully: **13/13 tests passed on Python 3.10 and 13/13 on Python 3.12**. The existing NEXA Core CI also passed in run **49522729474**.
+## Validation
+The expanded suite contains 16 tests, including provenance, epistemic separation, isolation, correction, consent/revocation, deletion scope, purge, derived-payload invalidation, export/import/tamper detection, encrypted backup round-trip, wrong-key/tamper rejection, and restore integrity. Fresh CI must be run against the latest branch head before acceptance.
 
 ## Known gaps / not accepted yet
-- Actor IDs are not authentication.
-- Consent source_scope, purpose and participant-level authority are stored but not comprehensively enforced.
-- Backups are not encrypted; key management and encrypted-at-rest storage are not implemented.
-- Export includes source hashes and metadata, not original source-document bytes.
-- Filesystem access controls and backup retention policy are not enforced.
-- Restore currently validates the expected schema tables and SQLite integrity, but needs broader fault-injection and disaster-recovery testing.
+- The SQLite database itself remains unencrypted at rest.
+- Actor IDs are not authentication; consent source_scope, purpose and participant authority are not fully enforced.
+- Key storage, key rotation, password-based key derivation and recovery workflow are not implemented. Never store the key in the repository or beside the archive.
+- External derivatives in other applications, caches, exported files and old backups cannot be physically erased by this local store. They must be deleted by their owner/connector or crypto-erased by destroying the only backup key.
+- Export includes source hashes/metadata, not original source-document bytes.
+- Filesystem permissions, backup retention policy and disaster-recovery fault injection need more work.
 - No Android package, mobile installation, cloud sync, WhatsApp/Gmail import, audio capture or biometrics.
 
 **Do not store sensitive personal data in this alpha.** No phone installation or phone modification is part of this work.
