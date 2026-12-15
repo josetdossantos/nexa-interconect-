@@ -514,7 +514,7 @@ class NexiraStore:
 
     @staticmethod
     def restore_backup(source, destination, expected_sha256):
-        """Verify a backup before atomically installing it at the destination path."""
+        """Validate a complete backup, stage it beside the target, then atomically replace."""
         source = Path(source)
         destination = Path(destination)
         if not source.is_file():
@@ -529,27 +529,45 @@ class NexiraStore:
                 raise sqlite3.DatabaseError("backup_integrity_check_failed:" + str(integrity))
             tables = {r[0] for r in probe.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             required = {"memory_spaces", "consents", "sources", "memories", "memory_sources",
-                        "memory_versions", "audit_events", "schema_meta"}
+                        "memory_versions", "audit_events", "schema_meta", "derived_artifacts", "memory_fts"}
             if not required.issubset(tables):
                 raise sqlite3.DatabaseError("backup_schema_incomplete")
+            violations = probe.execute("PRAGMA foreign_key_check").fetchall()
+            if violations:
+                raise sqlite3.DatabaseError("backup_foreign_key_check_failed")
+            schema_version = probe.execute("SELECT MAX(version) FROM schema_meta").fetchone()[0]
+            if schema_version != 1:
+                raise sqlite3.DatabaseError("backup_schema_version_unsupported")
         finally:
             probe.close()
         destination.parent.mkdir(parents=True, exist_ok=True)
-        temporary = destination.with_name(destination.name + ".restore.tmp")
-        if temporary.exists():
-            temporary.unlink()
-        src = sqlite3.connect("file:" + str(source.resolve()) + "?mode=ro", uri=True)
-        dst = sqlite3.connect(str(temporary))
+        fd, temporary_name = tempfile.mkstemp(prefix=destination.name + ".restore-", suffix=".tmp",
+                                               dir=str(destination.parent))
+        os.close(fd)
         try:
-            src.backup(dst)
-            if dst.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                raise sqlite3.DatabaseError("restored_database_integrity_failed")
+            src = sqlite3.connect("file:" + str(source.resolve()) + "?mode=ro", uri=True)
+            dst = sqlite3.connect(temporary_name)
+            try:
+                src.backup(dst)
+                if dst.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    raise sqlite3.DatabaseError("restored_database_integrity_failed")
+                if dst.execute("PRAGMA foreign_key_check").fetchall():
+                    raise sqlite3.DatabaseError("restored_database_foreign_key_check_failed")
+                restored_tables = {r[0] for r in dst.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if not required.issubset(restored_tables):
+                    raise sqlite3.DatabaseError("restored_database_schema_incomplete")
+            finally:
+                dst.close()
+                src.close()
+            os.replace(temporary_name, destination)
         finally:
-            dst.close()
-            src.close()
-        os.replace(temporary, destination)
+            try:
+                os.remove(temporary_name)
+            except FileNotFoundError:
+                pass
         return {"path": str(destination), "sha256": _sha256_file(destination),
-                "bytes": destination.stat().st_size, "integrity": "ok"}
+                "bytes": destination.stat().st_size, "integrity": "ok", "foreign_keys": "ok",
+                "schema": "complete"}
 
     def audit_log(self, space_id, actor):
         self._space(space_id, actor)
