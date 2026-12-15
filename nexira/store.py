@@ -1,6 +1,6 @@
 """NEXIRA local-first memory store (SQLite, Python standard library only)."""
 from __future__ import annotations
-import hashlib, json, os, sqlite3, uuid
+import hashlib, hmac, json, os, sqlite3, uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -280,7 +280,7 @@ class NexiraStore:
         payload = json.loads(exported) if isinstance(exported, str) else dict(exported)
         supplied_hash = payload.pop("manifest_sha256", None)
         actual_hash = hashlib.sha256(_canonical(payload)).hexdigest()
-        if not supplied_hash or not hashlib.compare_digest(str(supplied_hash), actual_hash):
+        if not supplied_hash or not hmac.compare_digest(str(supplied_hash), actual_hash):
             raise ValueError("export_manifest_integrity_failed")
         if payload.get("schema_version") != 1:
             raise ValueError("unsupported_export_schema")
