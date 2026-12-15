@@ -8,10 +8,12 @@ class NexiraStoreTests(unittest.TestCase):
         self.store=NexiraStore(Path(self.tmp.name)/"memory.sqlite")
         self.actor="owner-1"
         self.space=self.store.create_space(self.actor,"Projeto teste")
-        self.consent=self.store.grant_consent(self.space,self.actor,self.actor,"manual","memory",["ingest","remember","correct"])
+        self.consent=self.store.grant_consent(self.space,self.actor,self.actor,"manual","memory",["ingest","remember","correct","read","export"])
         self.source=self.store.add_source(self.space,self.actor,self.consent,"user_statement","A decisão foi documentada.")
     def tearDown(self):
-        self.store.close(); self.tmp.cleanup()
+        try: self.store.close()
+        except Exception: pass
+        self.tmp.cleanup()
     def test_create_retrieve_with_provenance(self):
         mid=self.store.remember(self.space,self.actor,self.consent,self.source,"A decisão foi documentada.")
         result=self.store.retrieve("documentada",self.space,self.actor)
@@ -41,7 +43,17 @@ class NexiraStoreTests(unittest.TestCase):
         self.assertEqual(self.store.retrieve("Apagar",self.space,self.actor),[])
     def test_no_consent_no_ingestion(self):
         self.store.revoke_consent(self.consent,self.actor)
-        with self.assertRaises(PermissionError):
-            self.store.add_source(self.space,self.actor,self.consent,"user_statement","bloqueado")
-
+        with self.assertRaises(PermissionError): self.store.add_source(self.space,self.actor,self.consent,"user_statement","bloqueado")
+    def test_read_scope_is_required(self):
+        space=self.store.create_space(self.actor,"Somente ingestão")
+        consent=self.store.grant_consent(space,self.actor,self.actor,"manual","ingest-only",["ingest","remember"])
+        source=self.store.add_source(space,self.actor,consent,"user_statement","segredo")
+        self.store.remember(space,self.actor,consent,source,"memória sem leitura")
+        self.assertEqual(self.store.retrieve("leitura",space,self.actor),[])
+    def test_persistence_after_reopen(self):
+        self.store.remember(self.space,self.actor,self.consent,self.source,"Persistência confirmada")
+        db_path=self.store.database; self.store.close()
+        reopened=NexiraStore(db_path)
+        try: self.assertEqual(reopened.retrieve("Persistência",self.space,self.actor)[0]["content"],"Persistência confirmada")
+        finally: reopened.close()
 if __name__=="__main__": unittest.main()
