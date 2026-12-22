@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101827">
+<title>NEXA CREATOR — Estúdio de criação</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#121d30;--panel2:#18263d;--line:#293a55;--text:#edf3ff;--muted:#a8b7ce;--accent:#70b7ff;--good:#80d6ad;--warn:#ffd27a}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(1000px 500px at 70% -20%,#20395d 0,transparent 60%),var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
+header{padding:22px 18px 14px;max-width:1100px;margin:auto}h1{font-size:clamp(26px,5vw,38px);margin:0;letter-spacing:-.04em}h1 span{color:var(--accent)}p{color:var(--muted);margin:.45rem 0}
+main{max-width:1100px;margin:auto;padding:0 14px 36px;display:grid;gap:14px}.panel{background:linear-gradient(160deg,#17253a,#101a2b);border:1px solid var(--line);border-radius:16px;padding:16px;box-shadow:0 12px 30px #0002}
+.row{display:flex;gap:9px;flex-wrap:wrap;align-items:center}.tabs button,.btn{border:1px solid var(--line);background:var(--panel2);color:var(--text);padding:10px 14px;border-radius:10px;font-weight:650;cursor:pointer}.tabs button[aria-pressed=true],.btn.primary{background:#24517b;border-color:#438bc8}.btn:active{transform:translateY(1px)}
+label{display:block;color:#c9d6e8;font-size:13px;font-weight:650;margin:12px 0 5px}textarea,input,select{width:100%;background:#0b1423;border:1px solid #344864;color:var(--text);border-radius:10px;padding:11px;font:inherit}textarea{min-height:126px;resize:vertical}textarea.output{min-height:300px;font:13px/1.5 ui-monospace,SFMono-Regular,monospace}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.muted{color:var(--muted);font-size:13px}.status{display:inline-flex;border:1px solid #3a6a58;color:var(--good);padding:3px 9px;border-radius:999px;font-size:12px}.notice{border-left:3px solid var(--warn);padding:9px 12px;background:#3a2d1729;color:#f5dfb6;border-radius:6px;font-size:13px}
+h2{font-size:18px;margin:0 0 8px}h3{font-size:15px;margin:15px 0 4px}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.small{font-size:12px;color:var(--muted)}footer{max-width:1100px;margin:auto;padding:0 16px 28px;color:var(--muted);font-size:12px}
+@media(max-width:700px){.grid{grid-template-columns:1fr}header{padding-top:16px}.panel{padding:13px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="row"><span class="status">MVP local-first · sem API paga</span><span class="small">Versão 0.1.0 · demonstração</span></div>
+  <h1>NEXA <span>CREATOR</span></h1>
+  <p>Transforme uma ideia em um plano estruturado para jogos Godot ou produções de anime.</p>
+</header>
+<main>
+<section class="panel">
+ <div class="row tabs" role="group" aria-label="Modo de criação">
+  <button id="gameTab" aria-pressed="true">🎮 Modo Jogo</button>
+  <button id="animeTab" aria-pressed="false">🎬 Modo Anime</button>
+ </div>
+ <label for="preset">Projeto inicial</label>
+ <select id="preset"><option value="blank">Projeto novo</option><option value="ninja">Ninja Shobu — piloto</option><option value="capita">Capitã NEXA — universo sci-fi</option></select>
+ <label for="prompt">Descreva o que deseja criar</label>
+ <textarea id="prompt" placeholder="Ex.: Crie uma vila ninja nas montanhas, com floresta, templo, personagem jogável, katana, inimigos e missões..."></textarea>
+ <div class="actions"><button class="btn primary" id="generate">Gerar estrutura</button><button class="btn" id="clear">Limpar</button></div>
+ <p class="small">O gerador atual usa modelos locais e regras previsíveis. Não envia seu texto para nenhum servidor nem chama uma IA externa.</p>
+</section>
+<section class="panel">
+ <h2 id="resultTitle">Plano do projeto</h2>
+ <p id="resultHint">Revise e edite o JSON antes de exportar.</p>
+ <textarea class="output" id="output" spellcheck="false" aria-label="Resultado editável"></textarea>
+ <div class="actions">
+  <button class="btn primary" id="downloadJson">Baixar especificação JSON</button>
+  <button class="btn" id="downloadReadme">Baixar README</button>
+  <button class="btn" id="downloadScript">Baixar script GDScript</button>
+  <button class="btn" id="copy">Copiar resultado</button>
+ </div>
+ <p class="small" id="feedback" aria-live="polite">Nenhum projeto gerado nesta sessão.</p>
+</section>
+<section class="panel">
+ <h2>O que este MVP entrega — e o que ainda não entrega</h2>
+ <div class="grid">
+  <div><h3>✓ Já nesta versão</h3><p class="muted">Brief estruturado, JSON editável, presets de projeto, exportação de arquivos e modelo inicial de script.</p></div>
+  <div><h3>Em desenvolvimento</h3><p class="muted">Plugin do Godot, criação automática de cenas, importação de ativos, geração procedural avançada e pipeline de renderização.</p></div>
+ </div>
+ <div class="notice">Importante: este protótipo não cria sozinho modelos 3D, animações profissionais, um jogo completo ou um episódio de anime renderizado. Ele gera documentação e arquivos iniciais verificáveis. Não substitui nem altera projetos existentes.</div>
+</section>
+</main>
+<footer>NEXA INTERCONECT · NEXA CREATOR · Arquivos gerados permanecem sob seu controle. Salvar no navegador é local a este dispositivo.</footer>
+<script>
+(()=>{
+const $=id=>document.getElementById(id);let mode='game';let last=null;
+const presets={
+ ninja:{name:'Ninja Shobu',genre:'RPG de ação 3D',art:'fantasia japonesa, anime 3D com proporções humanas detalhadas',platform:'Android',performance:'leve; priorizar renderer Compatibility, baixo número de luzes dinâmicas e ativos otimizados',world:'vila ninja, montanhas, florestas, templos e áreas regionais exploráveis',character:'protagonista ninja com katana; preservar o cânone existente',gameplay:'combate manual, esquiva, defesa, habilidades, missões, inimigos e recompensas'},
+ capita:{name:'Capitã NEXA',genre:'aventura sci-fi 3D',art:'anime cinematográfico de ficção científica',platform:'PC e Android (validar por perfil)',performance:'escalável; perfil leve disponível',world:'frota estelar, planetas e biomas variados',character:'Capitã NEXA e elenco próprio, com continuidade visual e narrativa',gameplay:'exploração espacial, duelos, missões e conflitos contra Onis Superiores'}
+};
+function setMode(m){mode=m;$('gameTab').setAttribute('aria-pressed',m==='game');$('animeTab').setAttribute('aria-pressed',m==='anime');$('resultTitle').textContent=m==='game'?'Plano do projeto Godot':'Bíblia e plano de episódio';$('resultHint').textContent=m==='game'?'Revise e edite o JSON antes de exportar.':'Revise e edite a estrutura narrativa antes de exportar.'}
+$('gameTab').onclick=()=>setMode('game');$('animeTab').onclick=()=>setMode('anime');
+function base(){const p=presets[$('preset').value]||{};return p}
+function makeGame(text,p){
+ const low=text.toLowerCase();const pick=(terms,fallback)=>terms.some(t=>low.includes(t))?text.trim():fallback;
+ return {schema:'nexa-creator.game.v1',status:'plan_generated_not_engine_tested',project_name:p.name||'Novo projeto',engine:{name:'Godot Engine',version:'4.8',renderer:'Compatibility (validar no dispositivo)'},request:text,genre:p.genre||'A definir',platform:p.platform||'A definir',art_direction:p.art||'A definir',performance_profile:p.performance||'Definir conforme dispositivo-alvo',world:{description:pick(['mundo','vila','floresta','cidade','planeta','montanha'],p.world||'Descrever o mundo'),regions:[],procedural_generation:'planned'},characters:[{name:'Protagonista',description:p.character||'Definir aparência, história e papel; não inventar cânone sem aprovação',model_status:'placeholder',rig_status:'not_created',animations:[]}],gameplay:{description:p.gameplay||'Definir controles, câmera, combate, progressão e objetivos',controls:'to_define',camera:'to_define',combat:'to_define',enemy_ai:'to_define',missions:[]},scenes:['Main','World','Characters','UI'],folders:['scenes/','scripts/','assets/characters/','assets/worlds/','assets/audio/','docs/'],validation:[{item:'Importar projeto no Godot 4.8',status:'pending'},{item:'Executar cena principal',status:'pending'},{item:'Testar controles e desempenho no dispositivo-alvo',status:'pending'}],assets_required:[],notes:['Estrutura gerada por modelo local; não é um jogo completo.','Modelos 3D, texturas e animações ainda precisam ser criados ou importados.','Não sobrescrever o projeto original; testar em cópia separada.']};
+}
+function makeAnime(text,p){
+ return {schema:'nexa-creator.anime.v1',status:'planning_generated_not_video_rendered',series_name:p.name||'Nova série',request:text,format:'anime',season:{number:1,episode_count:1},episode:{number:1,title:'A definir',target_duration_minutes:20,logline:text||'A definir',synopsis:'Desenvolver a partir do cânone aprovado.'},continuity:{rule:'Manter aparência, personalidade, voz, figurino e história consistentes entre cenas e episódios.',characters:[{name:'Personagem principal',visual_identity:'a definir',voice_notes:'a definir',canon_status:'needs_approval'}]},production:{scenes:[],storyboard_shots:[],dialogue:'a desenvolver',sound_design:'a desenvolver',music:'a desenvolver',editing:'a desenvolver'},validation:['Revisar cânone e roteiro','Aprovar fichas de personagens','Criar storyboard','Produzir e revisar ativos','Animar, editar e renderizar','Verificar áudio e continuidade'],notes:['Este arquivo é um plano de produção, não um vídeo renderizado.','Duração longa requer pipeline de ativos, animação, áudio, renderização e revisão.']};
+}
+function generate(){const t=$('prompt').value.trim();if(!t){$('feedback').textContent='Escreva uma descrição antes de gerar.';return}const p=base();last=mode==='game'?makeGame(t,p):makeAnime(t,p);$('output').value=JSON.stringify(last,null,2);$('feedback').textContent='Estrutura gerada. Status: planejamento; ainda não testado no motor.';try{localStorage.setItem('nexa-creator-last',JSON.stringify({mode,last}))}catch(e){}}
+$('generate').onclick=generate;$('clear').onclick=()=>{$('prompt').value='';$('output').value='';last=null;$('feedback').textContent='Campos limpos.'};
+function parsed(){try{return JSON.parse($('output').value)}catch(e){$('feedback').textContent='JSON inválido: '+e.message;return null}}
+function download(name,content,type){const blob=new Blob([content],{type});const a=document.createElement('a');const url=URL.createObjectURL(blob);a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+$('downloadJson').onclick=()=>{const v=parsed();if(v)download('nexa-creator-spec.json',JSON.stringify(v,null,2),'application/json')};
+$('downloadReadme').onclick=()=>{const v=parsed();if(!v)return;download('README-NEXA-CREATOR.md','# '+v.project_name+'\n\nGerado pelo NEXA CREATOR 0.1.0.\n\nStatus: '+v.status+'\n\n## Solicitação\n'+v.request+'\n\n## Observação\nEste artefato é uma especificação inicial. Importe e valide em uma cópia de trabalho do Godot; não substitui um jogo finalizado.\n','text/markdown')};
+$('downloadScript').onclick=()=>{const v=parsed();if(!v)return;const script='extends Node3D\n\n# NEXA CREATOR — scaffold inicial Godot 4.8\n# Gerado como ponto de partida. Revise antes de usar.\n\nfunc _ready() -> void:\n\tprint("NEXA CREATOR: projeto carregado — '+String(v.project_name).replace(/"/g,'')+'")\n';download('NexaCreatorStarter.gd',script,'text/plain')};
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('output').value);$('feedback').textContent='Resultado copiado.'}catch(e){$('feedback').textContent='Não foi possível acessar a área de transferência neste navegador.'}};
+try{const saved=JSON.parse(localStorage.getItem('nexa-creator-last')||'null');if(saved&&saved.last){setMode(saved.mode||'game');last=saved.last;$('output').value=JSON.stringify(last,null,2);$('feedback').textContent='Último resultado recuperado deste navegador.'}}catch(e){}
+})();
+</script>
+</body>
+</html>
